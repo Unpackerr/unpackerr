@@ -18,12 +18,27 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Install archive tools
         run: |
           sudo apt update
           sudo apt install -y rar p7zip-full zip unzip
+      # go:embed snapshots frontend/dist at compile time.
+      - name: Build frontend
+        run: npm ci && npm run build
+        working-directory: frontend
       - name: Build unpackerr
         run: go build -o unpackerr .
+      - name: Install Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        with:
+          chrome-version: stable
+          install-dependencies: true
       - name: Clone integration tests
         run: git clone --depth 1 https://github.com/Unpackerr/unpackerr-inttest.git inttest
       - name: Integration tests
@@ -31,3 +46,9 @@ jobs:
         env:
           UNPACKERR_BIN: ${{ github.workspace }}/unpackerr
         run: go test -tags=integration -timeout 5m -count=1 -v ./test/...
+      - name: Browser tests
+        working-directory: inttest
+        env:
+          UNPACKERR_BIN: ${{ github.workspace }}/unpackerr
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+        run: go test -tags='integration ui' -timeout 3m -count=1 -v ./test/ui

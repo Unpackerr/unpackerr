@@ -1,5 +1,7 @@
 code.cloudfoundry.org/bytefmt v0.99.0 h1:W+X89FWMendZ1b/dGzgq42NoK+dscId6iiAegCUEXmQ=
 code.cloudfoundry.org/bytefmt v0.99.0/go.mod h1:mYjJfW9mPuIJXcIvXD7WV+jcwVYFK5RnVQ+btwgtX14=
+code.cloudfoundry.org/bytefmt v0.100.0 h1:VQmnZ7BCkCWIW7N+sGF9iEqIA4uB0JZowWMX1ETFC+E=
+code.cloudfoundry.org/bytefmt v0.100.0/go.mod h1:xoJtVV80PgUYJrU7bm7RQL25R2H9u0nDG0ggOPiw1k8=
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=

@@ -31,7 +31,7 @@ func ValidateWebhooks(list []*Config, defaultTimeout time.Duration) error {
 		}
 
 		if list[idx].CType == "" {
-			list[idx].CType = DefaultContentType(list[idx].TempName, list[idx].URL)
+			list[idx].CType = PublishContentType(list[idx])
 		}
 
 		if err := ValidateHeaders(list[idx].Headers); err != nil {

@@ -44,7 +44,7 @@ func deliverWebhook(log Logger, hook *Config, payload *Payload, msgID string, sa
 	case save != nil && profile.Name == ProfileTelegram:
 		reply, err = hook.deliverTelegram(body, msgID, save)
 	default:
-		reply, err = hook.Send(bytes.NewReader(body))
+		reply, err = hook.post(bytes.NewReader(body), ntfyPublishHeaders(hook, payload))
 	}
 
 	if err != nil {

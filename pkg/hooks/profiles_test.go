@@ -84,4 +84,14 @@ func TestDefaultContentType(t *testing.T) {
 	if got != "application/json" {
 		t.Fatalf("discord %q", got)
 	}
+
+	ntfy := &Config{URL: "https://ntfy.sh/unpackerr"}
+	if got := PublishContentType(ntfy); got != "text/markdown" {
+		t.Fatalf("ntfy %q", got)
+	}
+
+	custom := &Config{URL: "https://ntfy.sh/unpackerr", TmplPath: "/tmp/custom.tmpl"}
+	if got := PublishContentType(custom); got != "application/json" {
+		t.Fatalf("custom ntfy %q", got)
+	}
 }

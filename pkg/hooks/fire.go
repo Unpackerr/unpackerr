@@ -44,7 +44,7 @@ func Fire(ctx context.Context, hook *Config, payload *Payload) (string, error) {
 	httpCtx, cancel := context.WithTimeout(ctx, hook.Timeout.Duration+time.Second)
 	defer cancel()
 
-	reply, err := hook.send(httpCtx, &body)
+	reply, err := hook.send(httpCtx, &body, ntfyPublishHeaders(hook, payload))
 
 	return strings.TrimSpace(string(reply)), err
 }

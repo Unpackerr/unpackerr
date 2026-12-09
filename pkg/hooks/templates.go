@@ -275,20 +275,22 @@ const WebhookTemplateSlack = `
 }
 `
 
-// WebhookTemplateNtfy POSTs JSON at a topic URL (ntfy.sh or a self-hosted ntfy).
-const WebhookTemplateNtfy = `{
-  "title": {{encode (print (or (nickname) "Unpackerr") ": " .Title)}},
-  "message": "**App**: {{rawencode .App}}  \n` +
-	`**Name**: {{rawencode (index .IDs "title")}}  \n**Path**: {{rawencode .Path -}}
-    {{ if .Data }}{{ if .Data.Elapsed.Duration }}  \n**Elapsed**: {{.Data.Elapsed}}{{end -}}
-    {{ if .Data.Archives }}  \n**Archives**: {{len .Data.Archives}}{{end -}}
-    {{ if .Data.Files }}  \n**Files**: {{len .Data.Files}}{{end -}}
-    {{ if .Data.Bytes }}  \n**Size**: {{humanbytes .Data.Bytes}}{{end -}}
-    {{ if and (gt .Event 1) (lt .Event 5) }}  \n**Queue**: {{.Data.Queue}}{{end -}}
-    {{ if .Data.Error}}  \n**ERROR**: {{rawencode .Data.Error}}{{end}}{{end}}",
-  "priority": {{ if or (eq 3 .Event) (eq 7 .Event) }}5{{ else }}3{{ end }},
-  "tags": ["unpackerr"{{ if or (eq 3 .Event) (eq 7 .Event) }},"warning"{{ else }},"white_check_mark"{{ end }}]
-}
+// WebhookTemplateNtfy is the Markdown body posted to an ntfy topic URL.
+// Title, priority, tags, and Markdown are request headers.
+const WebhookTemplateNtfy = `**App**: {{.App}}
+**Name**: {{with index .IDs "title"}}{{.}}{{end}}
+**Path**: {{.Path}}{{ if .Data }}{{ if .Data.Elapsed.Duration }}
+**Elapsed**: {{.Data.Elapsed}}{{end -}}
+{{ if .Data.Archives }}
+**Archives**: {{len .Data.Archives}}{{end -}}
+{{ if .Data.Files }}
+**Files**: {{len .Data.Files}}{{end -}}
+{{ if .Data.Bytes }}
+**Size**: {{humanbytes .Data.Bytes}}{{end -}}
+{{ if and (gt .Event 1) (lt .Event 5) }}
+**Queue**: {{.Data.Queue}}{{end -}}
+{{ if .Data.Error}}
+**ERROR**: {{.Data.Error}}{{end}}{{end}}
 `
 
 // WebhookTemplateApprise POSTs {title, body, type} at apprise-api /notify.

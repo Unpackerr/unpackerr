@@ -12,6 +12,7 @@ export const Flags: Record<string, string> = {
   es: '🇪🇸',
   el: '🇬🇷',
   nl: '🇳🇱',
+  ar: '🇸🇦',
 }
 
 export const Locales: { id: string; name: string }[] = [
@@ -19,6 +20,7 @@ export const Locales: { id: string; name: string }[] = [
   { id: 'es', name: 'Español' },
   { id: 'el', name: 'Ελληνικά' },
   { id: 'nl', name: 'Nederlands' },
+  { id: 'ar', name: 'العربية' },
 ]
 
 const cookieName = 'un-lang'

@@ -340,7 +340,7 @@ func (u *Unpackerr) hookTestConfig(
 	}
 
 	if hook.CType == "" {
-		hook.CType = hooks.DefaultContentType(hook.TempName, hook.URL)
+		hook.CType = hooks.PublishContentType(hook)
 	}
 
 	event, err := parseTestEvent(body.Event)

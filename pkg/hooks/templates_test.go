@@ -85,6 +85,10 @@ func TestBuiltinTemplatesEncodeApp(t *testing.T) {
 			switch name {
 			case "pushover":
 				assertPushoverApp(t, body, app)
+			case "ntfy":
+				if !strings.Contains(body, app) {
+					t.Fatalf("ntfy missing app:\n%s", body)
+				}
 			case "telegram":
 				if strings.Contains(body, app) {
 					t.Fatalf("telegram HTML left %q unescaped", app)
@@ -220,6 +224,15 @@ func TestBuiltinTemplatesEncodeEventTitle(t *testing.T) {
 			t.Parallel()
 
 			body := renderHookTemplate(t, name, payload)
+			if name == "ntfy" {
+				headers := ntfyPublishHeaders(&Config{TempName: name, Nickname: "bot"}, payload)
+				if strings.Contains(body, title) || !strings.Contains(headers["Title"], `Done "now"`) ||
+					!strings.Contains(headers["Title"], "<gone>") {
+					t.Fatalf("title header %q body:\n%s", headers["Title"], body)
+				}
+
+				return
+			}
 
 			var parsed any
 			if err := json.Unmarshal([]byte(body), &parsed); err != nil {
@@ -274,6 +287,15 @@ func TestBuiltinTemplatesEmptyEventTitleFallsBack(t *testing.T) {
 			if name == "pushover" {
 				if !strings.Contains(body, url.QueryEscape(want)) {
 					t.Fatalf("pushover missing fallback %q:\n%s", want, body)
+				}
+
+				return
+			}
+
+			if name == "ntfy" {
+				headers := ntfyPublishHeaders(&Config{TempName: name}, payload)
+				if !strings.Contains(headers["Title"], want) {
+					t.Fatalf("title header %q", headers["Title"])
 				}
 
 				return
@@ -373,14 +395,10 @@ func TestNtfyAndAppriseMapFailedEvents(t *testing.T) {
 	}
 
 	ntfy := renderHookTemplate(t, ProfileNtfy, payload)
+	headers := ntfyPublishHeaders(&Config{TempName: ProfileNtfy}, payload)
 
-	var ntfyJSON map[string]any
-	if err := json.Unmarshal([]byte(ntfy), &ntfyJSON); err != nil {
-		t.Fatalf("ntfy json: %v\n%s", err, ntfy)
-	}
-
-	if ntfyJSON["priority"] != float64(5) {
-		t.Fatalf("ntfy priority %+v", ntfyJSON["priority"])
+	if headers["Priority"] != "5" || headers["Tags"] != "unpackerr,warning" || !strings.Contains(ntfy, "**ERROR**: boom") {
+		t.Fatalf("ntfy headers %+v body:\n%s", headers, ntfy)
 	}
 
 	apprise := renderHookTemplate(t, ProfileApprise, payload)
@@ -423,7 +441,7 @@ func TestTemplateSniffsNtfyAndMattermostURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.Contains(buf.String(), `"priority"`) {
+	if !strings.Contains(buf.String(), "**App**:") {
 		t.Fatalf("ntfy template:\n%s", buf.String())
 	}
 

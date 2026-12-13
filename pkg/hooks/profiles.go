@@ -60,6 +60,22 @@ func DefaultContentType(name, rawURL string) string {
 	return "application/json"
 }
 
+// PublishContentType is the Content-Type used when content_type is empty.
+// Built-in ntfy posts Markdown to the topic URL. A custom template keeps the JSON default.
+func PublishContentType(hook *Config) string {
+	if hook != nil && Detect(hook.TempName, hook.URL, hook.TmplPath).Name == ProfileNtfy {
+		return "text/markdown"
+	}
+
+	name, rawURL := "", ""
+	if hook != nil {
+		name = hook.TempName
+		rawURL = hook.URL
+	}
+
+	return DefaultContentType(name, rawURL)
+}
+
 func namedProfile(name string) (Profile, bool) {
 	switch name {
 	case ProfileNotifiarr:

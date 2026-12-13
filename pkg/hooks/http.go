@@ -9,8 +9,12 @@ import (
 	"time"
 )
 
-// Send marshals an any into json and POSTs it to a URL.
+// Send POSTs body to the webhook URL.
 func (w *Config) Send(body io.Reader) ([]byte, error) {
+	return w.post(body, nil)
+}
+
+func (w *Config) post(body io.Reader, extra map[string]string) ([]byte, error) {
 	if w.URL == "" {
 		return nil, ErrWebhookNoURL
 	}
@@ -23,7 +27,7 @@ func (w *Config) Send(body io.Reader) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.Timeout.Duration+time.Second)
 	defer cancel()
 
-	resp, err := w.send(ctx, body)
+	resp, err := w.send(ctx, body, extra)
 	if err != nil {
 		w.fails++
 	}
@@ -31,13 +35,14 @@ func (w *Config) Send(body io.Reader) ([]byte, error) {
 	return resp, err
 }
 
-func (w *Config) send(ctx context.Context, body io.Reader) ([]byte, error) {
+func (w *Config) send(ctx context.Context, body io.Reader, extra map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, body)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
 
 	w.setRequestHeaders(req)
+	setExtraHeaders(req, extra)
 
 	res, err := w.client.Do(req)
 	if err != nil {
@@ -75,6 +80,18 @@ func (w *Config) setRequestHeaders(req *http.Request) {
 
 	if token := strings.TrimSpace(w.Token); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
+func setExtraHeaders(req *http.Request, extra map[string]string) {
+	for name, value := range extra {
+		name = strings.TrimSpace(name)
+		if name == "" || value == "" || skipRequestHeader(name) ||
+			strings.ContainsAny(name, "\r\n") || strings.ContainsAny(value, "\r\n") {
+			continue
+		}
+
+		req.Header.Set(name, value)
 	}
 }
 

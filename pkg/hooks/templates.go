@@ -277,19 +277,21 @@ const WebhookTemplateSlack = `
 
 // WebhookTemplateNtfy is the Markdown body posted to an ntfy topic URL.
 // Title, priority, tags, and Markdown are request headers.
-const WebhookTemplateNtfy = `**App**: {{.App}}
-**Name**: {{with index .IDs "title"}}{{.}}{{end}}
-**Path**: {{.Path}}{{ if .Data }}{{ if .Data.Elapsed.Duration }}
+// Two spaces before each newline are a CommonMark hard break. A single
+// newline is a soft break, and ntfy renders that as a space.
+const WebhookTemplateNtfy = `**App**: {{.App}}  
+**Name**: {{with index .IDs "title"}}{{.}}{{end}}  
+**Path**: {{.Path}}{{ if .Data }}{{ if .Data.Elapsed.Duration }}  
 **Elapsed**: {{.Data.Elapsed}}{{end -}}
-{{ if .Data.Archives }}
+{{ if .Data.Archives }}  
 **Archives**: {{len .Data.Archives}}{{end -}}
-{{ if .Data.Files }}
+{{ if .Data.Files }}  
 **Files**: {{len .Data.Files}}{{end -}}
-{{ if .Data.Bytes }}
+{{ if .Data.Bytes }}  
 **Size**: {{humanbytes .Data.Bytes}}{{end -}}
-{{ if and (gt .Event 1) (lt .Event 5) }}
+{{ if and (gt .Event 1) (lt .Event 5) }}  
 **Queue**: {{.Data.Queue}}{{end -}}
-{{ if .Data.Error}}
+{{ if .Data.Error}}  
 **ERROR**: {{.Data.Error}}{{end}}{{end}}
 `
 

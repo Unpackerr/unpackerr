@@ -72,11 +72,11 @@ func TestNtfyPostsMarkdownToTopicURL(t *testing.T) {
 
 	payload.App = "Sonarr"
 
-	const wantBody = "**App**: Sonarr\n" +
-		"**Name**: Some Cool Title Name Here\n" +
-		"**Path**: /this/is/a/path\n" +
-		"**Archives**: 2\n" +
-		"**Files**: 2\n" +
+	const wantBody = "**App**: Sonarr  \n" +
+		"**Name**: Some Cool Title Name Here  \n" +
+		"**Path**: /this/is/a/path  \n" +
+		"**Archives**: 2  \n" +
+		"**Files**: 2  \n" +
 		"**ERROR**: unable to delete files\n"
 
 	t.Run("fire", func(t *testing.T) {

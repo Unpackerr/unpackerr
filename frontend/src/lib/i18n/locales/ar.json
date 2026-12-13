@@ -968,7 +968,7 @@
         },
         "custom": {
           "label": "الاسم المستعار",
-          "description": "متاح للقالب المخصص باسم nickname.",
+          "description": "متاح للقالب المخصص باسم {{nickname}}.",
           "tooltip": "استخدمه بالطريقة التي يتوقعها قالبك."
         }
       },
@@ -993,7 +993,7 @@
         },
         "custom": {
           "label": "القناة",
-          "description": "متاح للقالب المخصص باسم channel.",
+          "description": "متاح للقالب المخصص باسم {{channel}}.",
           "tooltip": "استخدمه بالطريقة التي يتوقعها قالبك."
         }
       },
@@ -1013,7 +1013,7 @@
         },
         "custom": {
           "label": "الرمز",
-          "description": "متاح للقالب المخصص باسم token.",
+          "description": "متاح للقالب المخصص باسم {{token}}.",
           "tooltip": "استخدمه بالطريقة التي يتوقعها قالبك."
         }
       },
@@ -1031,7 +1031,7 @@
       "templatePath": {
         "label": "ملف القالب",
         "description": "ملف قالب Go مخصص بدلًا من قالب مدمج.",
-        "tooltip": "يُستخدم عندما يكون القالب تلقائيًا. اختيار قالب مسمّى يتجاهل هذا الملف."
+        "tooltip": "يُستخدم عندما يكون القالب تلقائيًا. اختيار قالب مسمّى يتجاهل هذا الملف.\n\nالملف قالب Go من نوع text/template. هذه الاستدعاءات متاحة:\n\n`{{name}}` هو اسم هذا الخطاف.\n\n`{{nickname}}` هو حقل الاسم المستعار.\n\n`{{channel}}` هو حقل القناة.\n\n`{{token}}` هو حقل الرمز.\n\n`{{encode .Path}}` يرمّز قيمة بصيغة JSON ويبقي علامات الاقتباس. يصبح `/this/is/a/path` هكذا `\"/this/is/a/path\"`.\n\n`{{rawencode .Path}}` يرمّز سلسلة بصيغة JSON ويزيل علامات الاقتباس. يبقى `/this/is/a/path` كما هو.\n\n`{{formencode .Title}}` يرمّز قيمة لعناوين URL. يصبح `Cool Show` هكذا `Cool+Show`.\n\n`{{htmlencode .App}}` يحوّل محارف HTML الخاصة. يصبح `Tom & Jerry` هكذا `Tom &amp; Jerry`.\n\n`{{humanbytes .Data.Bytes}}` ينسّق عدد البايتات. يصبح `1536` هكذا `1.5KiB`.\n\n`{{timestamp .Time}}` ينسّق وقتًا بصيغة RFC3339. وقت المثال هو `2026-12-13T18:00:00Z`.\n\n`{{$s := separator \", \"}}{{range .Data.Files}}{{call $s}}{{.}}{{end}}` يضم قائمة ويتخطى الفاصل قبل العنصر الأول. ملفان يطبعان `a.mkv, b.mkv`.\n\n`.Data` غير موجود قبل بدء الاستخراج. ضع `{{humanbytes .Data.Bytes}}` و`{{range .Data.Files}}` داخل `{{if .Data}}`."
       },
       "advanced": "متقدم",
       "chip": {

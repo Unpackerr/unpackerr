@@ -968,7 +968,7 @@
         },
         "custom": {
           "label": "Bijnaam",
-          "description": "Beschikbaar in het aangepaste sjabloon als nickname.",
+          "description": "Beschikbaar in het aangepaste sjabloon als {{nickname}}.",
           "tooltip": "Gebruik dit zoals je sjabloon verwacht."
         }
       },
@@ -993,7 +993,7 @@
         },
         "custom": {
           "label": "Kanaal",
-          "description": "Beschikbaar in het aangepaste sjabloon als channel.",
+          "description": "Beschikbaar in het aangepaste sjabloon als {{channel}}.",
           "tooltip": "Gebruik dit zoals je sjabloon verwacht."
         }
       },
@@ -1013,7 +1013,7 @@
         },
         "custom": {
           "label": "Token",
-          "description": "Beschikbaar in het aangepaste sjabloon als token.",
+          "description": "Beschikbaar in het aangepaste sjabloon als {{token}}.",
           "tooltip": "Gebruik dit zoals je sjabloon verwacht."
         }
       },
@@ -1031,7 +1031,7 @@
       "templatePath": {
         "label": "Sjabloonbestand",
         "description": "Aangepast Go-sjabloonbestand in plaats van een ingebouwd sjabloon.",
-        "tooltip": "Gebruikt als Sjabloon op Automatisch staat. Een gekozen sjabloon negeert dit bestand."
+        "tooltip": "Gebruikt als Sjabloon op Automatisch staat. Een gekozen sjabloon negeert dit bestand.\n\nHet bestand is een Go-text/template. Deze aanroepen zijn beschikbaar:\n\n`{{name}}` is de naam van deze hook.\n\n`{{nickname}}` is het veld Bijnaam.\n\n`{{channel}}` is het veld Kanaal.\n\n`{{token}}` is het veld Token.\n\n`{{encode .Path}}` zet een waarde om naar JSON en houdt de aanhalingstekens. `/this/is/a/path` wordt `\"/this/is/a/path\"`.\n\n`{{rawencode .Path}}` zet een string om naar JSON en haalt de aanhalingstekens weg. `/this/is/a/path` blijft `/this/is/a/path`.\n\n`{{formencode .Title}}` URL-codeert een waarde. `Cool Show` wordt `Cool+Show`.\n\n`{{htmlencode .App}}` zet HTML-tekens om. `Tom & Jerry` wordt `Tom &amp; Jerry`.\n\n`{{humanbytes .Data.Bytes}}` maakt een aantal bytes leesbaar. `1536` wordt `1.5KiB`.\n\n`{{timestamp .Time}}` maakt een tijd op als RFC3339. De voorbeeldtijd is `2026-12-13T18:00:00Z`.\n\n`{{$s := separator \", \"}}{{range .Data.Files}}{{call $s}}{{.}}{{end}}` voegt een lijst samen en slaat het scheidingsteken vóór het eerste item over. Twee bestanden geven `a.mkv, b.mkv`.\n\n`.Data` ontbreekt tot het uitpakken begint. Zet `{{humanbytes .Data.Bytes}}` en `{{range .Data.Files}}` in `{{if .Data}}`."
       },
       "advanced": "Geavanceerd",
       "chip": {

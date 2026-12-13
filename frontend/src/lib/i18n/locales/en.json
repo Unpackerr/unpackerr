@@ -968,7 +968,7 @@
         },
         "custom": {
           "label": "Nickname",
-          "description": "Available to the custom template as nickname.",
+          "description": "Available to the custom template as {{nickname}}.",
           "tooltip": "Use this however your template expects."
         }
       },
@@ -993,7 +993,7 @@
         },
         "custom": {
           "label": "Channel",
-          "description": "Available to the custom template as channel.",
+          "description": "Available to the custom template as {{channel}}.",
           "tooltip": "Use this however your template expects."
         }
       },
@@ -1013,7 +1013,7 @@
         },
         "custom": {
           "label": "Token",
-          "description": "Available to the custom template as token.",
+          "description": "Available to the custom template as {{token}}.",
           "tooltip": "Use this however your template expects."
         }
       },
@@ -1031,7 +1031,7 @@
       "templatePath": {
         "label": "Template file",
         "description": "Custom Go template file instead of a built-in template.",
-        "tooltip": "Used when Template is Automatic. A named Template ignores this file."
+        "tooltip": "Used when Template is Automatic. A named Template ignores this file.\n\nThe file is a Go text/template. These calls are available:\n\n`{{name}}` is this hook's name.\n\n`{{nickname}}` is the Nickname field.\n\n`{{channel}}` is the Channel field.\n\n`{{token}}` is the Token field.\n\n`{{encode .Path}}` JSON-encodes a value and keeps the quotes. `/this/is/a/path` becomes `\"/this/is/a/path\"`.\n\n`{{rawencode .Path}}` JSON-encodes a string and drops the quotes. `/this/is/a/path` stays `/this/is/a/path`.\n\n`{{formencode .Title}}` URL-encodes a value. `Cool Show` becomes `Cool+Show`.\n\n`{{htmlencode .App}}` escapes HTML. `Tom & Jerry` becomes `Tom &amp; Jerry`.\n\n`{{humanbytes .Data.Bytes}}` formats a byte count. `1536` becomes `1.5KiB`.\n\n`{{timestamp .Time}}` formats a time as RFC3339. The sample time is `2026-12-13T18:00:00Z`.\n\n`{{$s := separator \", \"}}{{range .Data.Files}}{{call $s}}{{.}}{{end}}` joins a list and skips the separator before the first item. Two files print `a.mkv, b.mkv`.\n\n`.Data` is absent until extraction starts. Wrap `{{humanbytes .Data.Bytes}}` and `{{range .Data.Files}}` in `{{if .Data}}`."
       },
       "advanced": "Advanced",
       "chip": {

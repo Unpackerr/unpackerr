@@ -968,7 +968,7 @@
         },
         "custom": {
           "label": "Apodo",
-          "description": "Disponible en la plantilla personalizada como nickname.",
+          "description": "Disponible en la plantilla personalizada como {{nickname}}.",
           "tooltip": "Úsalo como espere tu plantilla."
         }
       },
@@ -993,7 +993,7 @@
         },
         "custom": {
           "label": "Canal",
-          "description": "Disponible en la plantilla personalizada como channel.",
+          "description": "Disponible en la plantilla personalizada como {{channel}}.",
           "tooltip": "Úsalo como espere tu plantilla."
         }
       },
@@ -1013,7 +1013,7 @@
         },
         "custom": {
           "label": "Token",
-          "description": "Disponible en la plantilla personalizada como token.",
+          "description": "Disponible en la plantilla personalizada como {{token}}.",
           "tooltip": "Úsalo como espere tu plantilla."
         }
       },
@@ -1031,7 +1031,7 @@
       "templatePath": {
         "label": "Archivo de plantilla",
         "description": "Archivo de plantilla Go personalizado en lugar de una integrada.",
-        "tooltip": "Se usa cuando Plantilla es Automático. Una plantilla con nombre ignora este archivo."
+        "tooltip": "Se usa cuando Plantilla es Automático. Una plantilla con nombre ignora este archivo.\n\nEl archivo es un text/template de Go. Estas llamadas están disponibles:\n\n`{{name}}` es el nombre de este gancho.\n\n`{{nickname}}` es el campo Apodo.\n\n`{{channel}}` es el campo Canal.\n\n`{{token}}` es el campo Token.\n\n`{{encode .Path}}` codifica un valor en JSON y conserva las comillas. `/this/is/a/path` pasa a ser `\"/this/is/a/path\"`.\n\n`{{rawencode .Path}}` codifica una cadena en JSON y quita las comillas. `/this/is/a/path` sigue siendo `/this/is/a/path`.\n\n`{{formencode .Title}}` codifica un valor para una URL. `Cool Show` pasa a ser `Cool+Show`.\n\n`{{htmlencode .App}}` escapa HTML. `Tom & Jerry` pasa a ser `Tom &amp; Jerry`.\n\n`{{humanbytes .Data.Bytes}}` formatea un número de bytes. `1536` pasa a ser `1.5KiB`.\n\n`{{timestamp .Time}}` formatea una hora en RFC3339. La hora de ejemplo es `2026-12-13T18:00:00Z`.\n\n`{{$s := separator \", \"}}{{range .Data.Files}}{{call $s}}{{.}}{{end}}` une una lista y omite el separador antes del primer elemento. Dos archivos imprimen `a.mkv, b.mkv`.\n\n`.Data` no está hasta que empieza la extracción. Envuelve `{{humanbytes .Data.Bytes}}` y `{{range .Data.Files}}` en `{{if .Data}}`."
       },
       "advanced": "Avanzado",
       "chip": {

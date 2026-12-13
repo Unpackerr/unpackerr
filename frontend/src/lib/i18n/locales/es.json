@@ -968,7 +968,7 @@
         },
         "custom": {
           "label": "Apodo",
-          "description": "Disponible en la plantilla personalizada como nickname.",
+          "description": "Disponible en la plantilla personalizada como {{nickname}}.",
           "tooltip": "Úsalo como espere tu plantilla."
         }
       },
@@ -993,7 +993,7 @@
         },
         "custom": {
           "label": "Canal",
-          "description": "Disponible en la plantilla personalizada como channel.",
+          "description": "Disponible en la plantilla personalizada como {{channel}}.",
           "tooltip": "Úsalo como espere tu plantilla."
         }
       },
@@ -1013,7 +1013,7 @@
         },
         "custom": {
           "label": "Token",
-          "description": "Disponible en la plantilla personalizada como token.",
+          "description": "Disponible en la plantilla personalizada como {{token}}.",
           "tooltip": "Úsalo como espere tu plantilla."
         }
       },
@@ -1031,7 +1031,7 @@
       "templatePath": {
         "label": "Archivo de plantilla",
         "description": "Archivo de plantilla Go personalizado en lugar de una integrada.",
-        "tooltip": "Se usa cuando Plantilla es Automático. Una plantilla con nombre ignora este archivo."
+        "tooltip": "Se usa cuando Plantilla es Automático. Una plantilla con nombre ignora este archivo. El archivo también puede llamar a {{name}}, {{encode}}, {{rawencode}}, {{formencode}}, {{htmlencode}}, {{humanbytes}} y {{timestamp}}."
       },
       "advanced": "Avanzado",
       "chip": {

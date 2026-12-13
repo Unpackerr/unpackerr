@@ -968,7 +968,7 @@
         },
         "custom": {
           "label": "Bijnaam",
-          "description": "Beschikbaar in het aangepaste sjabloon als nickname.",
+          "description": "Beschikbaar in het aangepaste sjabloon als {{nickname}}.",
           "tooltip": "Gebruik dit zoals je sjabloon verwacht."
         }
       },
@@ -993,7 +993,7 @@
         },
         "custom": {
           "label": "Kanaal",
-          "description": "Beschikbaar in het aangepaste sjabloon als channel.",
+          "description": "Beschikbaar in het aangepaste sjabloon als {{channel}}.",
           "tooltip": "Gebruik dit zoals je sjabloon verwacht."
         }
       },
@@ -1013,7 +1013,7 @@
         },
         "custom": {
           "label": "Token",
-          "description": "Beschikbaar in het aangepaste sjabloon als token.",
+          "description": "Beschikbaar in het aangepaste sjabloon als {{token}}.",
           "tooltip": "Gebruik dit zoals je sjabloon verwacht."
         }
       },
@@ -1031,7 +1031,7 @@
       "templatePath": {
         "label": "Sjabloonbestand",
         "description": "Aangepast Go-sjabloonbestand in plaats van een ingebouwd sjabloon.",
-        "tooltip": "Gebruikt als Sjabloon op Automatisch staat. Een gekozen sjabloon negeert dit bestand."
+        "tooltip": "Gebruikt als Sjabloon op Automatisch staat. Een gekozen sjabloon negeert dit bestand. Het bestand kan ook {{name}}, {{encode}}, {{rawencode}}, {{formencode}}, {{htmlencode}}, {{humanbytes}} en {{timestamp}} aanroepen."
       },
       "advanced": "Geavanceerd",
       "chip": {

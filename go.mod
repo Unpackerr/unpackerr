@@ -22,7 +22,7 @@ require (
 	golift.io/cnfg v0.5.0
 	golift.io/cnfgfile v0.1.0
 	golift.io/rotatorr v0.1.0
-	golift.io/starr v1.4.1
+	golift.io/starr v1.5.0
 	golift.io/version v0.0.2
 	golift.io/xtractr v0.10.0
 	gopkg.in/yaml.v3 v3.0.1

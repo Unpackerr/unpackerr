@@ -3,7 +3,7 @@ module github.com/Unpackerr/unpackerr
 go 1.27.4
 
 require (
-	code.cloudfoundry.org/bytefmt v0.101.0
+	code.cloudfoundry.org/bytefmt v0.102.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/coder/websocket v1.8.16
 	github.com/dromara/carbon/v2 v2.7.2
@@ -68,7 +68,7 @@ require (
 	go4.org v0.0.0-20261028031214-ed6929a230fe // indirect
 	golang.org/x/crypto/openpgp v0.1.0-deprecated // indirect
 	golang.org/x/image v0.48.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golift.io/ape v0.2.0 // indirect
 	golift.io/asar v0.1.0 // indirect

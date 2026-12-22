@@ -4,6 +4,8 @@ code.cloudfoundry.org/bytefmt v0.100.0 h1:VQmnZ7BCkCWIW7N+sGF9iEqIA4uB0JZowWMX1E
 code.cloudfoundry.org/bytefmt v0.100.0/go.mod h1:xoJtVV80PgUYJrU7bm7RQL25R2H9u0nDG0ggOPiw1k8=
 code.cloudfoundry.org/bytefmt v0.101.0 h1:CPTEtpOodprn/D5sk/BEcaygva902O+4mjYdTfiBSVc=
 code.cloudfoundry.org/bytefmt v0.101.0/go.mod h1:KpVSoxoRlLUZoDsTONeSag89Y/GApBE1jSloYvSf8VQ=
+code.cloudfoundry.org/bytefmt v0.102.0 h1:uopmH5kRC+mApN2KJ1GgJD5z3TTfYSJCF8ciJ4FJaXY=
+code.cloudfoundry.org/bytefmt v0.102.0/go.mod h1:y/4SWNxmVsqRIgNnBSOvCN+6rucy3iH1l0xX9Aztvas=
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=
@@ -176,6 +178,8 @@ golang.org/x/net v0.63.0 h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
 golang.org/x/net v0.63.0/go.mod h1:15JLg3IX1bLjHK264EZQEbIpTiR/KVLuo9CTRWd0pig=
 golang.org/x/net v0.64.0 h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
 golang.org/x/net v0.64.0/go.mod h1:gOcQcV4PHo2QhD63hJ2d6hB5KrznRWNqYXmFsfIVSWc=
+golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
+golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
 golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=

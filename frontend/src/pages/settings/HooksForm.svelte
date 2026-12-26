@@ -30,7 +30,7 @@
     saveSection,
     testSection,
   } from '../../lib/config'
-  import { has } from '../../lib/auth.svelte'
+  import { has, isAdmin } from '../../lib/auth.svelte'
   import { configPerm, systemPerm } from '../../lib/perms'
   import {
     EXTRACT_STATUSES,
@@ -1134,7 +1134,7 @@
                       label={$_('config.hooks.templatePath.label')}
                       bind:value={hook.templatePath}
                       original={prev?.templatePath}
-                      disabled={!canWrite}
+                      disabled={!canWrite || !isAdmin()}
                       envVar={envField(envPrefix, slug, 'TEMPLATE_PATH')}
                       browse="file"
                       disableMkdir

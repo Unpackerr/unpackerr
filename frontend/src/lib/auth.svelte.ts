@@ -116,3 +116,8 @@ export function has(perm: string): boolean {
   const perms = profile.info?.permissions ?? []
   return perms.includes('*') || perms.includes(perm)
 }
+
+/** isAdmin is true only for the built-in admin role. */
+export function isAdmin(): boolean {
+  return (profile.info?.permissions ?? []).includes('*')
+}

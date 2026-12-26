@@ -57,6 +57,13 @@ func (u *Unpackerr) requireConfigPerm(write bool, next http.HandlerFunc) http.Ha
 			return
 		}
 
+		// The webserver section holds API keys, roles, upstreams, and pprof.
+		// A custom role with config:webserver:write still cannot change it.
+		if write && section == SectionWebserver && !info.allows(PermAll) {
+			writeJSON(response, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+
 		next(response, request)
 	})
 }

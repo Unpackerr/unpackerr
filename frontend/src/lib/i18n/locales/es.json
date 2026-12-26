@@ -83,6 +83,8 @@
     "LoadingApi": "Cargando el explorador de la API…",
     "AdminAll": "admin (todo)",
     "AdminBuiltin": "El rol admin integrado lo concede todo y no se puede editar.",
+    "AdminOnly": "solo admin",
+    "RunsCommands": "ejecuta comandos",
     "NoPermissionsSelected": "Ninguno seleccionado",
     "UiPasswordHelp": "El navegador calcula el hash de la nueva contraseña igual que en el inicio de sesión y solo envía el resumen. La contraseña actual es necesaria para cambiar la autenticación mientras la contraseña local está activa.",
     "UiPasswordEmpty": "(vacío — definido por el entorno)",

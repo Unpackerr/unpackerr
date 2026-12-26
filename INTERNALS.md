@@ -157,7 +157,7 @@ Any string field `cnfgfile` walks can be `filepath:/abs/or/~/path`. At startup a
 
 **Disk and `fileConfig` keep the prefix.** GET file returns that string, TOML writes that string, live client uses the file contents. That was a real bug in the first PUT stack: round-trip kept `filepath:` on disk but published the literal to the Starr client.
 
-**PUT may add or change a `filepath:`.** The live copy is expanded (`expandFilepaths` / `expandPasswords` / `expandCryptPassFile`). Disk and `fileConfig` keep the prefix. Replacing `filepath:` with a literal (or omitting it) is allowed. A missing or empty secret file is 400. Starr `/test` and hook `/test` expand `filepath:` on the submitted fields the same way.
+**PUT may add or change a `filepath:` only for a caller with `*`.** A custom role may keep a `filepath:` that the stored file config already has on that slug and field, and may replace it with a literal. A new or changed `filepath:`, webhook `templatePath`, or general `logFile` is 403. Disk and `fileConfig` keep the prefix. A missing or empty secret file is 400. Starr `/test` and hook `/test` expand `filepath:` on the submitted fields the same way, after the same file-reference check.
 
 Archive passwords: expansion is `expandPasswords` (newline split). Other fields: `expandFilepaths` (`cnfgfile.Parse`).
 
@@ -198,7 +198,7 @@ Live GET of Starr / folders / hooks includes env-created slugs and **redacts ins
 
 ### PUT `/api/config/{section}`
 
-Permission: `config:{section}:write`.
+Permission: `config:{section}:write`. The `webserver` section also requires `*`. A caller without `*` cannot add a file reference or change the URL of an instance that still has a `filepath:` value or an env override.
 
 Body **replaces** the section (not patch). Workflow the UI is built for: GET file → edit → PUT.
 
@@ -239,7 +239,7 @@ Reply:
 
 ### POST `/api/config/{section}/test`
 
-Permission: `config:{section}:write` (same as PUT). Does not persist.
+Permission: `config:{section}:write` (same as PUT). Does not persist. A caller without `*` cannot introduce a new file reference. If the posted URL differs from the live instance, the probe uses only the posted values and does not reuse stored secrets.
 
 **Starr** (`sonarr` / `radarr` / `lidarr` / `readarr`): POST the current form `url`, `apiKey`, `valid_ssl`, `timeout`, and `slug`. Blank URL/API key are filled from the **live** instance matching `slug` (env-only / redacted GET). A new Starr client is built; live `Queue` is not mutated. Reply is `{queued, retrieved, torrents, nzbs, other?, elapsed}` (`elapsed` is a Go duration, rounded to 1ms). Bad URL/key is **400**. Remote GetQueue errors are **424** `{error, elapsed}`.
 
@@ -332,7 +332,7 @@ First start with listen enabled and no password: generate one, print once, hash,
 
 System: `system:{stats,info,queue,history,metrics,headers,browse}:read`, `system:{queue,history,browse}:write`.
 
-Config: `config:{section}:read`, `config:{section}:write` for each section above.
+Config: `config:{section}:read`, `config:{section}:write` for each section above. `config:webserver:write` is still accepted in a custom role so old configs load, but webserver writes require `*`. Startup logs a warning when a role lists that permission.
 
 Custom roles are a map of name → permission list. Env for roles is picky: do **not** set `UN_WEBSERVER_ROLES` itself. Use `UN_WEBSERVER_ROLES_<name>_PERMISSIONS_0=…`.
 

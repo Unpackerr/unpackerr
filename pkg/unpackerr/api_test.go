@@ -421,18 +421,27 @@ func TestConfigEnvUIPasswordAlwaysRedacted(t *testing.T) {
 func TestConfigEnvRedactsHookHeaders(t *testing.T) {
 	t.Parallel()
 
-	unpack := testAuthUnpackerr(t)
-	unpack.Webhook = InstanceMap[WebhookConfig]{
-		"discord": {
-			Headers: map[string]string{
-				"Authorization":           "Bearer tok",
-				"CF-Access-Client-Secret": "shh",
-				"X-Api-Key":               "secret",
-				"Title":                   "Unpackerr",
-				"CF-Access-Client-Id":     "id",
-			},
-		},
+	unpack := hookHeaderEnvUnpackerr(t)
+
+	admin := getEnvMap(t, unpack, unpack.Webserver.adminAPIKey())
+	if admin["WEBHOOK_discord_HEADERS_Authorization"] != "Bearer tok" ||
+		admin["WEBHOOK_discord_HEADERS_Title"] != "Unpackerr" {
+		t.Fatalf("admin env %v", admin)
 	}
+
+	limited := getEnvMap(t, unpack, addEnvRole(t, unpack, "envread", "H", PermReadConfig(SectionGeneral)))
+	if len(limited) != 0 {
+		t.Fatalf("general reader saw webhook env %v", limited)
+	}
+
+	assertWebhookHeaderEnv(t, getEnvMap(t, unpack,
+		addEnvRole(t, unpack, "hookread", "W", PermReadConfig(SectionWebhooks))))
+}
+
+func hookHeaderEnvUnpackerr(t *testing.T) *Unpackerr {
+	t.Helper()
+
+	unpack := testAuthUnpackerr(t)
 	unpack.envUsed = map[string]string{
 		"WEBHOOK_discord_HEADERS_Authorization":           "Bearer tok",
 		"WEBHOOK_discord_HEADERS_CF-Access-Client-Secret": "shh",
@@ -441,25 +450,44 @@ func TestConfigEnvRedactsHookHeaders(t *testing.T) {
 		"WEBHOOK_discord_HEADERS_CF-Access-Client-Id":     "id",
 	}
 
-	admin := getEnvMap(t, unpack, unpack.Webserver.adminAPIKey())
-	if admin["WEBHOOK_discord_HEADERS_Authorization"] != "Bearer tok" ||
-		admin["WEBHOOK_discord_HEADERS_Title"] != "Unpackerr" {
-		t.Fatalf("admin env %v", admin)
+	return unpack
+}
+
+func addEnvRole(t *testing.T, unpack *Unpackerr, name, prefix, perm string) string {
+	t.Helper()
+
+	key := strings.Repeat(prefix, apiKeyMinLen)
+
+	if unpack.Webserver.Roles == nil {
+		unpack.Webserver.Roles = map[string]Role{}
 	}
 
-	readKey := strings.Repeat("H", apiKeyMinLen)
-	unpack.Webserver.Roles = map[string]Role{
-		"envread": {Permissions: []string{PermReadConfig(SectionGeneral)}},
-	}
+	unpack.Webserver.Roles[name] = Role{Permissions: []string{perm}}
 	unpack.Webserver.APIKeys = append(unpack.Webserver.APIKeys, APIKey{
-		Name:  "envread",
-		Key:   readKey,
-		Roles: []string{"envread"},
+		Name:  name,
+		Key:   key,
+		Roles: []string{name},
 	})
 
-	limited := getEnvMap(t, unpack, readKey)
-	if len(limited) != 0 {
-		t.Fatalf("general reader saw webhook env %v", limited)
+	return key
+}
+
+func assertWebhookHeaderEnv(t *testing.T, hooks map[string]string) {
+	t.Helper()
+
+	if hooks["WEBHOOK_discord_HEADERS_Authorization"] != "" ||
+		hooks["WEBHOOK_discord_HEADERS_CF-Access-Client-Secret"] != "" ||
+		hooks["WEBHOOK_discord_HEADERS_X-Api-Key"] != "" {
+		t.Fatalf("webhook reader leaked header secrets %v", hooks)
+	}
+
+	if _, ok := hooks["WEBHOOK_discord_HEADERS_Authorization"]; !ok {
+		t.Fatalf("webhook reader lost secret header keys %v", hooks)
+	}
+
+	if hooks["WEBHOOK_discord_HEADERS_Title"] != "Unpackerr" ||
+		hooks["WEBHOOK_discord_HEADERS_CF-Access-Client-Id"] != "id" {
+		t.Fatalf("webhook reader hid non-secrets %v", hooks)
 	}
 }
 

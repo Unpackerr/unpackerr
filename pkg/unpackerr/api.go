@@ -146,10 +146,22 @@ func (u *Unpackerr) systemExportHandler(response http.ResponseWriter, request *h
 
 func (u *Unpackerr) configEnvHandler(response http.ResponseWriter, request *http.Request) {
 	info, _ := request.Context().Value(authCtxKey).(authInfo)
-	writeJSON(response, http.StatusOK, u.envPairsPublic(info))
+
+	var owners map[string]ConfigSection
+
+	err := u.onMainLoop(request.Context(), func() error {
+		owners = envOwners(u.Config, u.envUsed)
+		return nil
+	})
+	if err != nil {
+		writeJSON(response, http.StatusGatewayTimeout, map[string]string{"error": err.Error()})
+		return
+	}
+
+	writeJSON(response, http.StatusOK, u.envPairsPublic(info, owners))
 }
 
-func (u *Unpackerr) envPairsPublic(info authInfo) map[string]string {
+func (u *Unpackerr) envPairsPublic(info authInfo, owners map[string]ConfigSection) map[string]string {
 	used := u.envUsed
 	if used == nil {
 		return map[string]string{}
@@ -160,7 +172,7 @@ func (u *Unpackerr) envPairsPublic(info authInfo) map[string]string {
 
 	for key, val := range used {
 		if !star {
-			section, ok := envSection(key)
+			section, ok := owners[key]
 			if !ok || !info.allows(PermReadConfig(section)) {
 				continue
 			}

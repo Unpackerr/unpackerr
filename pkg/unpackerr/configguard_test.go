@@ -78,7 +78,7 @@ func TestRoleCannotReadTemplatePath(t *testing.T) {
 	unpack.snapshotFileConfig()
 	key := roleKey(t, unpack, "hookwriter", PermWriteConfig(SectionWebhooks), PermReadConfig(SectionWebhooks))
 
-	body := `{"slug":"one","url":"` + server.URL + `","templatePath":"` + secret + `"}`
+	body := mustJSON(t, map[string]string{"slug": "one", "url": server.URL, "templatePath": secret})
 
 	test := doAuth(t, unpack, http.MethodPost, "/api/config/webhooks/test", body, withRole(key))
 	if test.Code != http.StatusForbidden {
@@ -86,7 +86,8 @@ func TestRoleCannotReadTemplatePath(t *testing.T) {
 	}
 
 	put := doAuth(t, unpack, http.MethodPut, "/api/config/webhooks",
-		`{"one":{"url":"`+server.URL+`","templatePath":"`+secret+`"}}`, withRole(key))
+		mustJSON(t, map[string]any{"one": map[string]string{"url": server.URL, "templatePath": secret}}),
+		withRole(key))
 	if put.Code != http.StatusForbidden {
 		t.Fatalf("template put %d %s", put.Code, put.Body.String())
 	}
@@ -115,7 +116,9 @@ func TestRoleCannotAddFilepathSecret(t *testing.T) {
 	unpack.snapshotFileConfig()
 	key := roleKey(t, unpack, "hookwriter", PermWriteConfig(SectionWebhooks))
 
-	body := `{"slug":"one","url":"` + server.URL + `","nickname":"filepath:` + secret + `"}`
+	body := mustJSON(t, map[string]string{
+		"slug": "one", "url": server.URL, "nickname": filePrefix + secret,
+	})
 
 	test := doAuth(t, unpack, http.MethodPost, "/api/config/webhooks/test", body, withRole(key))
 	if test.Code != http.StatusForbidden {
@@ -142,7 +145,10 @@ func TestFilepathErrorDoesNotEchoExpandedValue(t *testing.T) {
 	unpack.snapshotFileConfig()
 	key := roleKey(t, unpack, "folderwriter", PermWriteConfig(SectionFolders))
 
-	body := `{"buffer":20000,"folder":{"tv":{"path":"filepath:` + path + `","maxBytes":"nope"}}}`
+	body := mustJSON(t, map[string]any{
+		"buffer": 20000,
+		"folder": map[string]any{"tv": map[string]string{"path": filePrefix + path, "maxBytes": "nope"}},
+	})
 
 	role := doAuth(t, unpack, http.MethodPut, "/api/config/folders", body, withRole(key))
 	if role.Code != http.StatusForbidden {
@@ -360,7 +366,8 @@ func TestChangedURLRejectsRepostedFilepath(t *testing.T) {
 	key := roleKey(t, unpack, "sonarrwriter", PermWriteConfig(SectionSonarr))
 
 	test := doAuth(t, unpack, http.MethodPost, "/api/config/sonarr/test",
-		`{"slug":"tv","url":"`+dest.URL+`","apiKey":"`+filePrefix+secret+`"}`, withRole(key))
+		mustJSON(t, map[string]string{"slug": "tv", "url": dest.URL, "apiKey": filePrefix + secret}),
+		withRole(key))
 	if test.Code != http.StatusForbidden {
 		t.Fatalf("reposted filepath test %d %s", test.Code, test.Body.String())
 	}

@@ -164,28 +164,33 @@ func TestChangedURLDoesNotSendStoredSecret(t *testing.T) {
 
 	var sawKey, sawAuth, sawToken string
 
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+	origin := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(origin.Close)
+
+	dest := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, req *http.Request) {
 		sawKey = req.Header.Get("X-Api-Key")
 		sawAuth = req.Header.Get("Authorization")
 		sawToken = req.Header.Get("X-Token")
+
+		response.WriteHeader(http.StatusOK)
 	}))
-	t.Cleanup(server.Close)
+	t.Cleanup(dest.Close)
 
 	unpack := testAuthUnpackerr(t)
 	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
 	storedKey := strings.Repeat("k", apiKeyMinLength)
 	unpack.Sonarr = InstanceMap[SonarrConfig]{
-		"tv": {StarrConfig: StarrConfig{Config: starr.Config{URL: server.URL, APIKey: storedKey}}},
+		"tv": {StarrConfig: StarrConfig{Config: starr.Config{URL: origin.URL, APIKey: storedKey}}},
 	}
 	unpack.Webhook = InstanceMap[WebhookConfig]{
-		"hook": {URL: server.URL, Token: "stored-token", Headers: map[string]string{"X-Token": "stored-token"}},
+		"hook": {URL: origin.URL, Token: "stored-token", Headers: map[string]string{"X-Token": "stored-token"}},
 	}
 	unpack.snapshotFileConfig()
 
 	sonarrRole := roleKey(t, unpack, "sonarrwriter", PermWriteConfig(SectionSonarr))
 
 	starr := doAuth(t, unpack, http.MethodPost, "/api/config/sonarr/test",
-		`{"slug":"tv","url":"http://127.0.0.1:9"}`, withRole(sonarrRole))
+		`{"slug":"tv","url":"`+dest.URL+`"}`, withRole(sonarrRole))
 	if starr.Code == http.StatusOK {
 		t.Fatalf("changed starr url succeeded: %s", starr.Body.String())
 	}
@@ -197,9 +202,9 @@ func TestChangedURLDoesNotSendStoredSecret(t *testing.T) {
 	hookRole := roleKey(t, unpack, "webhookwriter", PermWriteConfig(SectionWebhooks))
 
 	hook := doAuth(t, unpack, http.MethodPost, "/api/config/webhooks/test",
-		`{"slug":"hook","url":"http://127.0.0.1:9"}`, withRole(hookRole))
-	if hook.Code == http.StatusOK {
-		t.Fatalf("changed webhook url succeeded: %s", hook.Body.String())
+		`{"slug":"hook","url":"`+dest.URL+`"}`, withRole(hookRole))
+	if hook.Code != http.StatusOK {
+		t.Fatalf("changed webhook url %d %s", hook.Code, hook.Body.String())
 	}
 
 	if sawToken != "" {
@@ -277,5 +282,90 @@ func TestGuardFileRefTable(t *testing.T) {
 	if err := checkSectionWrite(SectionSonarr, stored,
 		json.RawMessage(`{"tv":{"url":"http://sonarr","apiKey":"literal-key-value"}}`), nil); err != nil {
 		t.Fatalf("removing filepath: %v", err)
+	}
+
+	if err := checkSectionWrite(SectionSonarr, stored,
+		json.RawMessage(`{"tv":{"URL":"http://evil","apiKey":"filepath:/secret"}}`), nil); err == nil {
+		t.Fatal("case-variant url bypassed the lock")
+	}
+}
+
+func TestRoleCannotBypassLocksWithCase(t *testing.T) {
+	t.Parallel()
+
+	unpack := testAuthUnpackerr(t)
+	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
+	unpack.snapshotFileConfig()
+
+	hookKey := roleKey(t, unpack, "hookwriter", PermWriteConfig(SectionWebhooks), PermReadConfig(SectionWebhooks))
+
+	put := doAuth(t, unpack, http.MethodPut, "/api/config/webhooks",
+		`{"one":{"url":"http://127.0.0.1/hook","TemplatePath":"/tmp/other.tmpl"}}`, withRole(hookKey))
+	if put.Code != http.StatusForbidden {
+		t.Fatalf("TemplatePath put %d %s", put.Code, put.Body.String())
+	}
+
+	generalKey := roleKey(t, unpack, "generalwriter", PermWriteConfig(SectionGeneral), PermReadConfig(SectionGeneral))
+
+	got := doAuth(t, unpack, http.MethodGet, "/api/config/general", "", withRole(generalKey))
+	if got.Code != http.StatusOK {
+		t.Fatalf("general get %d %s", got.Code, got.Body.String())
+	}
+
+	var general map[string]any
+	if err := json.Unmarshal(got.Body.Bytes(), &general); err != nil {
+		t.Fatal(err)
+	}
+
+	general["LogFile"] = "/tmp/role.log"
+	delete(general, "logFile")
+
+	body, err := json.Marshal(general)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changed := doAuth(t, unpack, http.MethodPut, "/api/config/general", string(body), withRole(generalKey))
+	if changed.Code != http.StatusForbidden {
+		t.Fatalf("LogFile put %d %s", changed.Code, changed.Body.String())
+	}
+}
+
+func TestChangedURLRejectsRepostedFilepath(t *testing.T) {
+	t.Parallel()
+
+	secret := filepath.Join(t.TempDir(), "key.txt")
+
+	storedKey := strings.Repeat("z", apiKeyMinLength)
+	if err := os.WriteFile(secret, []byte(storedKey), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var sawKey string
+
+	dest := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		sawKey = req.Header.Get("X-Api-Key")
+	}))
+	t.Cleanup(dest.Close)
+
+	unpack := testAuthUnpackerr(t)
+	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
+	unpack.Sonarr = InstanceMap[SonarrConfig]{
+		"tv": {StarrConfig: StarrConfig{Config: starr.Config{
+			URL:    "http://127.0.0.1:8989",
+			APIKey: filePrefix + secret,
+		}}},
+	}
+	unpack.snapshotFileConfig()
+	key := roleKey(t, unpack, "sonarrwriter", PermWriteConfig(SectionSonarr))
+
+	test := doAuth(t, unpack, http.MethodPost, "/api/config/sonarr/test",
+		`{"slug":"tv","url":"`+dest.URL+`","apiKey":"`+filePrefix+secret+`"}`, withRole(key))
+	if test.Code != http.StatusForbidden {
+		t.Fatalf("reposted filepath test %d %s", test.Code, test.Body.String())
+	}
+
+	if sawKey != "" {
+		t.Fatalf("expanded filepath sent to new url: %q", sawKey)
 	}
 }

@@ -755,6 +755,8 @@ func (u *Unpackerr) putFolders(raw json.RawMessage) (bool, error) {
 		return false, err
 	}
 
+	refs := cloneFolderMap(preview.Folders)
+
 	if err := expandFilepaths(&preview.Folders); err != nil {
 		return false, err
 	}
@@ -762,7 +764,7 @@ func (u *Unpackerr) putFolders(raw json.RawMessage) (bool, error) {
 	dropInvalidEnvOverlay(next.Folder, preview.Folders, validateFolderList)
 
 	if err := validateFolderList(preview.Folders); err != nil {
-		return false, folderPutError(fileList, preview.Folders, err)
+		return false, folderPutError(refs, preview.Folders, err)
 	}
 
 	// The fsnotify watcher is built once at startup; the new list needs a restart.

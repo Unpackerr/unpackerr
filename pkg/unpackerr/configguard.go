@@ -39,6 +39,10 @@ func (u *Unpackerr) guardConfigTest(section ConfigSection, body configTestReques
 
 	posted := strings.TrimSpace(body.URL)
 	if posted != "" && liveURL != "" && posted != liveURL {
+		if err := rejectPostedFileRefs(body); err != nil {
+			return false, err
+		}
+
 		return true, nil
 	}
 
@@ -112,6 +116,10 @@ func checkSectionWrite(section ConfigSection, stored, next json.RawMessage, env 
 		return err
 	}
 
+	if err := rejectAmbiguousKeys(nextVal); err != nil {
+		return err
+	}
+
 	if err := checkFileRefs(section, "", storedVal, nextVal); err != nil {
 		return err
 	}
@@ -136,6 +144,9 @@ func checkTestFileRefs(stored json.RawMessage, body configTestRequest) error {
 		"templatePath": body.TemplatePath,
 		"nickname":     body.Nickname,
 		"channel":      body.Channel,
+		"contentType":  body.ContentType,
+		"template":     body.Template,
+		"name":         body.Name,
 	}
 
 	for field, value := range fields {
@@ -183,7 +194,7 @@ func checkMapFileRefs(section ConfigSection, path string, stored any, next map[s
 			continue
 		}
 
-		if err := checkFileRefs(section, child, storedMap[key], value); err != nil {
+		if err := checkFileRefs(section, child, mapValueFoldAny(storedMap, key), value); err != nil {
 			return err
 		}
 	}
@@ -192,20 +203,23 @@ func checkMapFileRefs(section ConfigSection, path string, stored any, next map[s
 }
 
 func checkLockedField(section ConfigSection, child, key string, stored map[string]any, value any) (bool, error) {
-	if section == SectionGeneral && key == "logFile" {
-		if fmt.Sprint(value) != storedString(stored["logFile"]) && strings.TrimSpace(fmt.Sprint(value)) != "" {
+	if section == SectionGeneral && strings.EqualFold(key, "logFile") {
+		storedLog := storedString(mapValueFoldAny(stored, "logFile"))
+		if fmt.Sprint(value) != storedLog && strings.TrimSpace(fmt.Sprint(value)) != "" {
 			return true, fmt.Errorf("%w: logFile can only be changed by an admin", errConfigGuard)
 		}
 
 		return true, nil
 	}
 
-	if key != "templatePath" {
+	if !strings.EqualFold(key, "templatePath") {
 		return false, nil
 	}
 
 	next := strings.TrimSpace(fmt.Sprint(value))
-	if next != "" && next != strings.TrimSpace(storedString(stored[key])) {
+	storedPath := storedString(mapValueFoldAny(stored, "templatePath"))
+
+	if next != "" && next != strings.TrimSpace(storedPath) {
 		return true, fmt.Errorf("%w: %s can only be changed by an admin", errConfigGuard, child)
 	}
 
@@ -274,7 +288,7 @@ func checkURLLocks(section ConfigSection, stored, next any, env map[string]strin
 			continue
 		}
 
-		if strings.TrimSpace(mapString(nextInst, "url")) != strings.TrimSpace(mapString(storedInst, "url")) {
+		if strings.TrimSpace(mapStringFold(nextInst, "url")) != strings.TrimSpace(mapStringFold(storedInst, "url")) {
 			return fmt.Errorf("%w: %s url is locked while a file or env secret is set", errConfigGuard, slug)
 		}
 	}
@@ -283,7 +297,7 @@ func checkURLLocks(section ConfigSection, stored, next any, env map[string]strin
 }
 
 func instanceLocked(prefix, slug string, stored map[string]any, env map[string]string) bool {
-	if containsFileRef(stored) {
+	if containsFileRef(stored) || strings.TrimSpace(mapStringFold(stored, "templatePath")) != "" {
 		return true
 	}
 
@@ -376,19 +390,88 @@ func mapValue(value any, key string) map[string]any {
 		return nil
 	}
 
-	child, _ := obj[key].(map[string]any)
+	child, _ := mapValueFoldAny(obj, key).(map[string]any)
 
 	return child
 }
 
 func mapString(value map[string]any, key string) string {
-	if value == nil {
-		return ""
-	}
+	return mapStringFold(value, key)
+}
 
-	text, _ := value[key].(string)
+func mapStringFold(value map[string]any, key string) string {
+	text, _ := mapValueFoldAny(value, key).(string)
 
 	return text
+}
+
+func mapValueFoldAny(value map[string]any, key string) any {
+	if value == nil {
+		return nil
+	}
+
+	if found, ok := value[key]; ok {
+		return found
+	}
+
+	for name, found := range value {
+		if strings.EqualFold(name, key) {
+			return found
+		}
+	}
+
+	return nil
+}
+
+func rejectAmbiguousKeys(value any) error {
+	switch typed := value.(type) {
+	case map[string]any:
+		seen := make(map[string]string, len(typed))
+		for key, child := range typed {
+			fold := strings.ToLower(key)
+			if prev, ok := seen[fold]; ok && prev != key {
+				return fmt.Errorf("%w: ambiguous field %s", errConfigGuard, key)
+			}
+
+			seen[fold] = key
+
+			if err := rejectAmbiguousKeys(child); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if err := rejectAmbiguousKeys(child); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func rejectPostedFileRefs(body configTestRequest) error {
+	fields := []string{
+		body.URL, body.APIKey, body.Command, body.Token, body.ContentType,
+		body.Template, body.TemplatePath, body.Nickname, body.Channel, body.Name,
+	}
+	for _, value := range fields {
+		if strings.HasPrefix(strings.TrimSpace(value), filePrefix) {
+			return fmt.Errorf("%w: filepath cannot be sent to a different url", errConfigGuard)
+		}
+	}
+
+	if strings.TrimSpace(body.TemplatePath) != "" {
+		return fmt.Errorf("%w: templatePath cannot be sent to a different url", errConfigGuard)
+	}
+
+	for _, value := range body.Headers {
+		if strings.HasPrefix(strings.TrimSpace(value), filePrefix) {
+			return fmt.Errorf("%w: filepath cannot be sent to a different url", errConfigGuard)
+		}
+	}
+
+	return nil
 }
 
 func storedString(value any) string {

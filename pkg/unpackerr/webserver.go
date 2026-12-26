@@ -138,18 +138,11 @@ func (u *Unpackerr) startWebServer() {
 	}
 
 	u.Webserver.failDelay = loginFailDelay
-	apache, _ := apachelog.New(`%{X-Forwarded-For}i %l - %t "%r" %>s %b "%{Referer}i" "%{User-agent}i"`)
-
-	// Make a multiplexer because websockets can't use apache log.
-	// Login deadline must wrap apachelog: its ResponseWriter does not Unwrap.
-	smx := http.NewServeMux()
-	smx.Handle(path.Join(u.Webserver.URLBase, "ws"), u.fixForwardedFor(u.Webserver.router))
-	smx.Handle("/", u.fixForwardedFor(u.withLoginReadDeadline(apache.Wrap(u.Webserver.router, u.HTTP.Writer()))))
 	u.webRoutes()
 
 	u.Webserver.server = &http.Server{
 		Addr:              u.Webserver.bindAddr(),
-		Handler:           smx,
+		Handler:           u.webHandler(),
 		ReadTimeout:       0,
 		ReadHeaderTimeout: defaultTimeout,
 		WriteTimeout:      0,
@@ -174,6 +167,21 @@ func (w *WebServer) handlePost(route string, handler http.HandlerFunc) {
 
 func (w *WebServer) handlePut(route string, handler http.HandlerFunc) {
 	w.handle(http.MethodPut, route, handler)
+}
+
+// webHandler is the listener handler: forwarded-for, the login read deadline,
+// access logs, and the cross-origin guard. Tests call this so they exercise
+// the same chain the browser hits.
+func (u *Unpackerr) webHandler() http.Handler {
+	apache, _ := apachelog.New(`%{X-Forwarded-For}i %l - %t "%r" %>s %b "%{Referer}i" "%{User-agent}i"`)
+
+	// Make a multiplexer because websockets can't use apache log.
+	// Login deadline must wrap apachelog: its ResponseWriter does not Unwrap.
+	smx := http.NewServeMux()
+	smx.Handle(path.Join(u.Webserver.URLBase, "ws"), u.fixForwardedFor(u.Webserver.router))
+	smx.Handle("/", u.fixForwardedFor(u.withLoginReadDeadline(apache.Wrap(u.Webserver.router, u.HTTP.Writer()))))
+
+	return u.withCrossOriginGuard(smx)
 }
 
 func (u *Unpackerr) webRoutes() {

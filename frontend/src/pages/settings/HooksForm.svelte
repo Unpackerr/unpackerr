@@ -100,7 +100,7 @@
 
   const canWrite = $derived(has(configPerm(section, 'write')))
   const canCreateTemplate = $derived(
-    canWrite && has(systemPerm('browse', 'write')),
+    canWrite && isAdmin() && has(systemPerm('browse', 'write')),
   )
   const envPrefix = $derived(isCmd ? 'CMDHOOK' : 'WEBHOOK')
   const idField = $derived(isCmd ? 'COMMAND' : 'URL')
@@ -577,7 +577,7 @@
   }
 
   function createdTemplate(path: string) {
-    if (createRow) {
+    if (createRow && isAdmin()) {
       createRow.value.templatePath = path
       createRow.value.template = ''
     }
@@ -1274,7 +1274,7 @@
   </ModalFooter>
 </Modal>
 
-{#if createRow}
+{#if createRow && isAdmin()}
   <CreateTemplate
     startPath={createRow.value.templatePath}
     startTemplate={createRow.value.template}

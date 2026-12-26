@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/Unpackerr/unpackerr/pkg/hooks"
 )
 
 var (
@@ -57,7 +59,7 @@ func (u *Unpackerr) guardConfigTest(section ConfigSection, raw json.RawMessage, 
 		return false, err
 	}
 
-	changed, err := destinationsDiffer(postedTestDest(section, body), liveDest)
+	changed, err := destinationsDiffer(section, postedTestDest(section, body), liveDest)
 	if err != nil {
 		return false, fmt.Errorf("%w: file reference could not be read", errConfigGuard)
 	}
@@ -75,7 +77,7 @@ func (u *Unpackerr) guardConfigTest(section ConfigSection, raw json.RawMessage, 
 
 // destinationsDiffer reports whether a posted test destination resolves to a
 // different place than the live instance. An empty posted value keeps live.
-func destinationsDiffer(posted, live string) (bool, error) {
+func destinationsDiffer(section ConfigSection, posted, live string) (bool, error) {
 	posted = strings.TrimSpace(posted)
 	if posted == "" {
 		return false, nil
@@ -91,7 +93,19 @@ func destinationsDiffer(posted, live string) (bool, error) {
 		return false, err
 	}
 
+	if section == SectionWebhooks {
+		resolvedPosted = normalizedWebhookURL(resolvedPosted)
+		resolvedLive = normalizedWebhookURL(resolvedLive)
+	}
+
 	return resolvedPosted != resolvedLive, nil
+}
+
+func normalizedWebhookURL(raw string) string {
+	hook := hooks.Config{URL: raw}
+	hooks.NormalizeNotifiarr(&hook)
+
+	return strings.TrimSpace(hook.URL)
 }
 
 func postedTestDest(section ConfigSection, body configTestRequest) string {

@@ -493,7 +493,7 @@ func TestDestinationsDiffer(t *testing.T) {
 	}
 
 	for _, testCase := range cases {
-		got, err := destinationsDiffer(testCase.posted, testCase.live)
+		got, err := destinationsDiffer(SectionSonarr, testCase.posted, testCase.live)
 		if err != nil {
 			t.Fatalf("posted %q live %q: %v", testCase.posted, testCase.live, err)
 		}
@@ -769,5 +769,62 @@ func TestFilepathURLOverrideDoesNotSendLiveSecret(t *testing.T) {
 
 	if fileHits != 0 || liveHits != 0 {
 		t.Fatalf("live secret sent: file %d live %d", fileHits, liveHits)
+	}
+}
+
+func TestEnvOverlayPutErrorHidesExpandedName(t *testing.T) {
+	expandedName := "env-expanded\nstarr-name"
+
+	nameFile := filepath.Join(t.TempDir(), "name.txt")
+	if err := os.WriteFile(nameFile, []byte(expandedName), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("UN_SONARR_TV_NAME", filePrefix+nameFile)
+
+	unpack := testAuthUnpackerr(t)
+	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
+	unpack.envUsed = map[string]string{"SONARR_TV_NAME": filePrefix + nameFile}
+	unpack.Sonarr = InstanceMap[SonarrConfig]{
+		"tv": {StarrConfig: StarrConfig{
+			Config: starr.Config{URL: "http://127.0.0.1:8989", APIKey: strings.Repeat("k", apiKeyMinLength)},
+		}},
+	}
+	unpack.snapshotFileConfig()
+
+	put := doAuth(t, unpack, http.MethodPut, "/api/config/sonarr",
+		mustJSON(t, map[string]any{"tv": map[string]string{
+			"url": "http://127.0.0.1:8989", "apiKey": strings.Repeat("k", apiKeyMinLength),
+		}}),
+		putKey(unpack))
+	if put.Code != http.StatusBadRequest {
+		t.Fatalf("env name put %d %s", put.Code, put.Body.String())
+	}
+
+	if strings.Contains(put.Body.String(), "env-expanded") || strings.Contains(put.Body.String(), "starr-name") {
+		t.Fatalf("env overlay error echoed expanded name: %s", put.Body.String())
+	}
+}
+
+func TestUnchangedFileBackedNotifiarrURL(t *testing.T) {
+	t.Parallel()
+
+	const key = "00000000-0000-4000-8000-000000000000"
+
+	urlFile := filepath.Join(t.TempDir(), "url.txt")
+
+	rawURL := "https://notifiarr.com/api/v1/notification/unpackerr/" + key
+	if err := os.WriteFile(urlFile, []byte(rawURL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := destinationsDiffer(SectionWebhooks, filePrefix+urlFile,
+		"https://notifiarr.com/api/v1/notification/unpackerr")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if changed {
+		t.Fatal("normalized Notifiarr URL counted as a destination change")
 	}
 }

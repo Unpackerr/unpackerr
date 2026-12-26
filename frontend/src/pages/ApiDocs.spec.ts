@@ -34,6 +34,7 @@ describe('ApiDocs', () => {
     expect(doc.getAttribute('spec-url')).toBe('/api/openapi.json')
     expect(doc.getAttribute('render-style')).toBe('read')
     expect(doc.getAttribute('allow-authentication')).toBe('true')
+    expect(doc.getAttribute('load-fonts')).toBe('false')
 
     const setKey = vi.fn()
     doc.setApiKey = setKey

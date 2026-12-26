@@ -149,7 +149,7 @@ func (u *Unpackerr) startWebServer() {
 
 	u.Webserver.server = &http.Server{
 		Addr:              u.Webserver.bindAddr(),
-		Handler:           smx,
+		Handler:           withSecurityHeaders(smx),
 		ReadTimeout:       0,
 		ReadHeaderTimeout: defaultTimeout,
 		WriteTimeout:      0,

@@ -159,6 +159,13 @@ func (u *Unpackerr) envPairsPublic(info authInfo) map[string]string {
 	star := info.allows(PermAll)
 
 	for key, val := range used {
+		if !star {
+			section, ok := envSection(key)
+			if !ok || !info.allows(PermReadConfig(section)) {
+				continue
+			}
+		}
+
 		// Login secret stays blank even for *. Other secrets are visible to *.
 		if envAlwaysRedact(key) || (!star && envValueSecret(key)) {
 			out[key] = ""

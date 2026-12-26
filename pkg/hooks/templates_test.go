@@ -183,6 +183,24 @@ func TestNamedTemplateBeatsTemplatePath(t *testing.T) {
 	}
 }
 
+func TestEncodeRejectsUnmarshalableValue(t *testing.T) {
+	t.Parallel()
+
+	tmpl, err := (&Config{TempName: "notifiarr"}).Template()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+
+	err = tmpl.Execute(&buf, &Payload{
+		IDs: map[string]any{"bad": make(chan int)},
+	})
+	if err == nil {
+		t.Fatal("expected encode to fail on an unmarshalable value")
+	}
+}
+
 func renderHookTemplate(t *testing.T, name string, payload *Payload) string {
 	t.Helper()
 

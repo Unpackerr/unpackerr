@@ -383,11 +383,11 @@ func TestSetupAdminAPIKeyUnwritableIsNotFatal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.Chmod(dir, 0o555); err != nil { //nolint:gosec // need a read-only dir
+	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
 
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) }) //nolint:gosec // restore after the read-only test
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
 	unpack := New()
 	unpack.ConfigFile = conf

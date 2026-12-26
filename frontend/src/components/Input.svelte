@@ -469,7 +469,7 @@
   <FormGroup spacing={compact ? 'mb-1' : 'mb-3'}>
     {#if labelText || badge}
       <Label for={id}>
-        {@html labelText}
+        {labelText}
         {#if badge}
           <Badge color="secondary" style="margin-left: 0.5rem;">{badge}</Badge>
         {/if}

@@ -353,8 +353,8 @@ func (w *Config) Template() (*template.Template, error) {
 
 func (w *Config) templateFuncs() template.FuncMap {
 	return template.FuncMap{
-		"encode":     func(v any) string { b, _ := json.Marshal(v); return string(b) },
-		"rawencode":  func(v any) string { b, _ := json.Marshal(v); return strings.Trim(string(b), `"`) },
+		"encode":     encodeJSON,
+		"rawencode":  rawEncodeJSON,
 		"formencode": func(v any) string { return url.QueryEscape(fmt.Sprint(v)) },
 		"htmlencode": func(v any) string { return html.EscapeString(fmt.Sprint(v)) },
 		"separator":  separator,
@@ -401,6 +401,24 @@ func BuiltinWebhookTemplate(name string) (string, bool) {
 // WebhookTemplateFileName is the locked basename for a built-in template dump.
 func WebhookTemplateFileName(name string) string {
 	return webhookTemplateFilePrefix + strings.ToLower(strings.TrimSpace(name)) + webhookTemplateFileExt
+}
+
+func encodeJSON(value any) (string, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", fmt.Errorf("json encode: %w", err)
+	}
+
+	return string(encoded), nil
+}
+
+func rawEncodeJSON(value any) (string, error) {
+	encoded, err := encodeJSON(value)
+	if err != nil {
+		return "", err
+	}
+
+	return strings.Trim(encoded, `"`), nil
 }
 
 func separator(separator string) func() string {

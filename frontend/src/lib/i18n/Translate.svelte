@@ -25,14 +25,26 @@
 </script>
 
 <script lang="ts">
+  import { escapeHtml } from '../util'
+
   interface Props {
     id: string
     [key: string]: string | number | boolean | undefined
   }
 
   let { ...props }: Props = $props()
+
+  // Locale strings may contain markup. Values are text and must not.
+  const values = $derived(
+    Object.fromEntries(
+      Object.entries(props).map(([key, value]) => [
+        key,
+        typeof value === 'string' ? escapeHtml(value) : value,
+      ]),
+    ),
+  )
 </script>
 
 {#if $isReady === true && $isLoading === false}
-  {@html $_(props.id, { values: { ...props } })}
+  {@html $_(props.id, { values })}
 {/if}

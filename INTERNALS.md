@@ -312,6 +312,8 @@ Order in `authenticate`:
 3. Proxy `webauth` / header auth if `ui_password` is that type **and** `RemoteAddr` is in `upstreams`
 4. Session cookie (login). Session identity gets **all** permissions and the generated/admin API key in `authInfo.apiKey`. A leftover password session is **not** used when `ui_password` is `webauth` or `noauth`.
 
+Unsafe methods (`POST`, `PUT`, and the rest except `GET`, `HEAD`, and `OPTIONS`) are rejected with **403** when the browser marks them cross-origin (`Sec-Fetch-Site` or an `Origin` whose host differs from `Host`). The rejection is written to the HTTP access log. Requests with neither header still pass, so curl and API clients keep working. An `Origin` that matches a `ws_origins` entry is accepted too, using the same case-insensitive `path.Match` rules as `GET /ws`. That covers a reverse proxy that rewrites `Host`. A matching origin may change state, and `*` allows every origin to do so.
+
 `noauth` is a `ui_password` type for the UI, not “skip API auth”.
 
 `webauth` requires the username header. `ui_role_header` empty keeps those proxy users as admin. Once a header name is set, matching values are built-in `admin` or a `[webserver.roles]` name (comma, semicolon, pipe, or space lists are unioned; extra IdP groups are ignored). Missing, empty, or no match is **401**, not admin. `noauth` ignores `ui_role_header`; its username header is optional identity only.

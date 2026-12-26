@@ -601,9 +601,9 @@
         "tooltip": "Permite confiar en X-Forwarded-For en los registros HTTP. Ejemplo: 127.0.0.1/32 o 10.1.2.0/24."
       },
       "wsOrigins": {
-        "label": "Orígenes WebSocket",
-        "description": "Hosts Origin extra que pueden abrir el socket de la UI en vivo, uno por línea.",
-        "tooltip": "Vacío mantiene same-origin, que es lo que necesita la UI embebida. Añade un host cuando el navegador está en otro origen, por ejemplo localhost:5173. No uses * salvo que quieras permitir cualquier sitio."
+        "label": "Orígenes de confianza",
+        "description": "Hosts Origin extra que pueden abrir el socket de la UI en vivo y enviar escrituras, uno por línea.",
+        "tooltip": "Vacío mantiene same-origin, que es lo que necesita la UI embebida. Añade un host cuando el navegador está en otro origen, por ejemplo localhost:5173. Un origen coincidente también puede iniciar sesión y guardar la configuración. No uses * salvo que quieras permitir cualquier sitio."
       },
       "keyName": {
         "label": "Nombre",

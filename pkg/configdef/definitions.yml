@@ -548,13 +548,15 @@ sections:
         envvar: WS_ORIGINS
         default: []
         kind: conlist
-        short: Extra WebSocket Origin hosts allowed besides same-origin.
+        short: Extra Origin hosts allowed besides same-origin.
         desc: |
-          Empty keeps the library same-origin check (the embedded UI). Add hosts
-          when a browser on another origin should open GET /ws, for example
-          localhost:5173 or https://ui.example.com. Patterns use path.Match;
-          a URI scheme is matched as scheme://host. Do not set * unless you
-          intend to allow every origin.
+          Empty keeps the same-origin check (the embedded UI). Add hosts
+          when a browser on another origin should open GET /ws or send
+          writes such as login and config saves, for example localhost:5173
+          or https://ui.example.com. Patterns use path.Match; a URI scheme
+          is matched as scheme://host. A matching origin may change state.
+          Do not set * unless you intend to allow every origin, including
+          those writes.
           example: ws_origins = [ "localhost:5173" ]
       - name: api_keys
         envvar: API_KEYS_

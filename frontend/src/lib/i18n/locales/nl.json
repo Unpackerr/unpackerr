@@ -83,6 +83,8 @@
     "LoadingApi": "API-verkenner laden…",
     "AdminAll": "admin (alles)",
     "AdminBuiltin": "De ingebouwde admin-rol geeft alles en kan niet worden bewerkt.",
+    "AdminOnly": "alleen admin",
+    "RunsCommands": "voert opdrachten uit",
     "NoPermissionsSelected": "Geen geselecteerd",
     "UiPasswordHelp": "De browser hasht het nieuwe wachtwoord hetzelfde als bij inloggen en stuurt alleen de digest. Het huidige wachtwoord is nodig om authenticatie te wijzigen zolang lokaal wachtwoord aan staat.",
     "UiPasswordEmpty": "(leeg — ingesteld via de omgeving)",

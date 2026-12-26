@@ -43,10 +43,11 @@ in mind; the items below have been raised and rejected before.
   are ordered before any possible write. They are not a race and do not need a
   lock.
 - `filepath:` values are kept as written in `fileConfig` and expanded on the live
-  copy only (`expandFilepaths`). PUT may add or change a `filepath:` string; a
-  missing secret file is 400. Webserver PUT expands `filepath:` only on
-  `ui_password`. Do not add `expandFilepaths` across API keys or TLS paths as a
-  drive-by.
+  copy only (`expandFilepaths`). A caller with `*` may add or change a `filepath:`
+  string; a missing secret file is 400. A custom role may keep an existing
+  `filepath:` and may not add or change one. Webserver PUT expands `filepath:`
+  only on `ui_password`. Do not add `expandFilepaths` across API keys or TLS
+  paths as a drive-by.
 
 ## Tests
 

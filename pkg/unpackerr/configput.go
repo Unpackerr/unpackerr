@@ -44,8 +44,16 @@ func (u *Unpackerr) configPutHandler(response http.ResponseWriter, request *http
 
 	var restart bool
 
+	info, _ := request.Context().Value(authCtxKey).(authInfo)
+
 	err = u.onMainLoop(request.Context(), func() error { //nolint:contextcheck // hook worker outlives the request.
 		var err error
+
+		if !info.allows(PermAll) {
+			if err = u.guardConfigPut(section, raw); err != nil {
+				return err
+			}
+		}
 
 		restart, err = u.replaceConfigSection(section, raw)
 		if err != nil {
@@ -66,6 +74,8 @@ func (u *Unpackerr) configPutHandler(response http.ResponseWriter, request *http
 
 func statusForConfigPut(err error) int {
 	switch {
+	case errors.Is(err, errConfigGuard):
+		return http.StatusForbidden
 	case errors.Is(err, errPersistConfig):
 		return http.StatusInternalServerError
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -292,7 +302,7 @@ func (u *Unpackerr) putGeneral(raw json.RawMessage) (bool, error) {
 
 	expanded, err := expandPasswords(preview.Passwords)
 	if err != nil {
-		return false, err
+		return false, putErrorIfFileRefs(preview.Passwords, err)
 	}
 
 	// Compare the live-shaped result (PUT body + UN_* + clamp) to the running
@@ -619,8 +629,10 @@ func putStarrList[T any, P starrApp[T]](
 	}
 
 	liveList := *field(preview)
+	refs := cloneStarrMap[T, P](liveList)
+
 	if err := expandFilepaths(&liveList); err != nil {
-		return err
+		return putErrorIfFileRefs(refs, err)
 	}
 
 	for key, item := range liveList {
@@ -643,11 +655,11 @@ func putStarrList[T any, P starrApp[T]](
 				continue
 			}
 
-			return fmt.Errorf("%s instance %q: %w", app, key, err)
+			return putErrorIfFileRefs(refs[key], fmt.Errorf("%s instance %q: %w", app, key, err))
 		}
 
 		if err := validateStarrSettings(server); err != nil {
-			return fmt.Errorf("%s instance %q: %w", app, key, err)
+			return putErrorIfFileRefs(refs[key], fmt.Errorf("%s instance %q: %w", app, key, err))
 		}
 
 		server.connect()
@@ -745,14 +757,16 @@ func (u *Unpackerr) putFolders(raw json.RawMessage) (bool, error) {
 		return false, err
 	}
 
+	refs := cloneFolderMap(preview.Folders)
+
 	if err := expandFilepaths(&preview.Folders); err != nil {
-		return false, err
+		return false, folderPutError(refs, err)
 	}
 
 	dropInvalidEnvOverlay(next.Folder, preview.Folders, validateFolderList)
 
 	if err := validateFolderList(preview.Folders); err != nil {
-		return false, err
+		return false, folderPutError(refs, err)
 	}
 
 	// The fsnotify watcher is built once at startup; the new list needs a restart.
@@ -792,14 +806,16 @@ func (u *Unpackerr) putHooks(
 	}
 
 	liveList := *field(preview)
+	refs := cloneHookMap(liveList)
+
 	if err := expandFilepaths(&liveList); err != nil {
-		return err
+		return putErrorIfFileRefs(refs, err)
 	}
 
 	dropInvalidEnvOverlay(list, liveList, validate)
 
 	if err := validate(liveList); err != nil {
-		return err
+		return putErrorIfFileRefs(refs, err)
 	}
 
 	return u.commitConfig(func(cfg *Config) {

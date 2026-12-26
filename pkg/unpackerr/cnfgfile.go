@@ -608,15 +608,15 @@ func (u *Unpackerr) requireStarrAccess(conf *StarrConfig, label, slug string) er
 	}
 
 	if !strings.HasPrefix(conf.URL, "http://") && !strings.HasPrefix(conf.URL, "https://") {
-		return fmt.Errorf("%w: (%s) %s", ErrInvalidURL, label, conf.URL)
+		return fmt.Errorf("%w: %s", ErrInvalidURL, label)
 	}
 
 	if len(conf.APIKey) < apiKeyMinLength {
 		u.Errorf("%s instance %q (%s) API Key is too short (%d < %d), skipped and ignored.",
 			label, slug, conf.URL, len(conf.APIKey), apiKeyMinLength)
 
-		return fmt.Errorf("%s (%s) %w, your key length: %d",
-			label, conf.URL, ErrInvalidKey, len(conf.APIKey))
+		return fmt.Errorf("%s %w, your key length: %d",
+			label, ErrInvalidKey, len(conf.APIKey))
 	}
 
 	return nil

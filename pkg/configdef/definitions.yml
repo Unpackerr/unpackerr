@@ -577,6 +577,7 @@ sections:
           Nested [webserver.roles.<name>] tables. Names are letters, digits, _ or -.
           Built-in admin cannot be redefined. `*` is reserved for that built-in role.
           Each custom role needs at least one known permission.
+          config:webserver:write no longer grants webserver writes; those require admin.
           File browser is system:browse:read (list) and system:browse:write (create folder).
           Env works but is picky: do not set UN_WEBSERVER_ROLES itself. Role names are
           case-sensitive and may contain underscores. Index permissions from 0:

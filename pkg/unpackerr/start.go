@@ -247,6 +247,8 @@ func Start() error {
 		return err
 	}
 
+	unpackerr.warnWebserverWriteRoles()
+
 	if err := unpackerr.validateApps(); err != nil {
 		return err
 	}

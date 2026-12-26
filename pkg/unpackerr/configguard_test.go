@@ -273,25 +273,47 @@ func TestRoleCannotMoveEnvKeyedURL(t *testing.T) {
 func TestGuardFileRefTable(t *testing.T) {
 	t.Parallel()
 
-	stored := json.RawMessage(`{"tv":{"url":"http://sonarr","apiKey":"filepath:/secret"}}`)
+	stored := InstanceMap[SonarrConfig]{
+		"tv": {StarrConfig: StarrConfig{URL: "http://sonarr", APIKey: "filepath:/secret"}},
+	}
 
-	if err := checkSectionWrite(SectionSonarr, stored,
-		json.RawMessage(`{"tv":{"url":"http://sonarr","apiKey":"filepath:/secret"}}`), nil); err != nil {
+	next, err := decodeInstances[SonarrConfig](json.RawMessage(
+		`{"tv":{"url":"http://sonarr","apiKey":"filepath:/secret"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := checkTypedFileRefs(SectionSonarr, stored, next); err != nil {
 		t.Fatalf("unchanged filepath: %v", err)
 	}
 
-	if err := checkSectionWrite(SectionSonarr, stored,
-		json.RawMessage(`{"movies":{"url":"http://sonarr","apiKey":"filepath:/secret"}}`), nil); err == nil {
+	renamed, err := decodeInstances[SonarrConfig](json.RawMessage(
+		`{"movies":{"url":"http://sonarr","apiKey":"filepath:/secret"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := checkTypedFileRefs(SectionSonarr, stored, renamed); err == nil {
 		t.Fatal("renamed slug kept a new filepath")
 	}
 
-	if err := checkSectionWrite(SectionSonarr, stored,
-		json.RawMessage(`{"tv":{"url":"http://sonarr","apiKey":"literal-key-value"}}`), nil); err != nil {
+	literal, err := decodeInstances[SonarrConfig](json.RawMessage(
+		`{"tv":{"url":"http://sonarr","apiKey":"literal-key-value"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := checkTypedFileRefs(SectionSonarr, stored, literal); err != nil {
 		t.Fatalf("removing filepath: %v", err)
 	}
 
-	if err := checkSectionWrite(SectionSonarr, stored,
-		json.RawMessage(`{"tv":{"URL":"http://evil","apiKey":"filepath:/secret"}}`), nil); err == nil {
+	moved, err := decodeInstances[SonarrConfig](json.RawMessage(
+		`{"tv":{"URL":"http://evil","apiKey":"filepath:/secret"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := checkTypedURLLocks(SectionSonarr, stored, moved, nil); err == nil {
 		t.Fatal("case-variant url bypassed the lock")
 	}
 }
@@ -374,5 +396,76 @@ func TestChangedURLRejectsRepostedFilepath(t *testing.T) {
 
 	if sawKey != "" {
 		t.Fatalf("expanded filepath sent to new url: %q", sawKey)
+	}
+}
+
+func TestRoleCannotBorrowFilepathAcrossSlugCase(t *testing.T) {
+	t.Parallel()
+
+	secret := filepath.Join(t.TempDir(), "key.txt")
+	if err := os.WriteFile(secret, []byte(strings.Repeat("z", apiKeyMinLength)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	unpack := testAuthUnpackerr(t)
+	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
+	unpack.Sonarr = InstanceMap[SonarrConfig]{
+		"tv": {StarrConfig: StarrConfig{URL: "http://127.0.0.1:8989", APIKey: filePrefix + secret}},
+	}
+	unpack.snapshotFileConfig()
+	key := roleKey(t, unpack, "sonarrwriter", PermWriteConfig(SectionSonarr))
+
+	put := doAuth(t, unpack, http.MethodPut, "/api/config/sonarr",
+		mustJSON(t, map[string]any{"TV": map[string]string{
+			"url": "http://127.0.0.1:9", "apiKey": filePrefix + secret,
+		}}),
+		withRole(key))
+	if put.Code != http.StatusForbidden {
+		t.Fatalf("case slug put %d %s", put.Code, put.Body.String())
+	}
+}
+
+func TestRoleCannotHideFilepathInDuplicateHeaders(t *testing.T) {
+	t.Parallel()
+
+	unpack := testAuthUnpackerr(t)
+	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
+	unpack.snapshotFileConfig()
+	key := roleKey(t, unpack, "hookwriter", PermWriteConfig(SectionWebhooks))
+
+	put := doAuth(t, unpack, http.MethodPut, "/api/config/webhooks",
+		`{"one":{"url":"http://127.0.0.1/hook","headers":{"X-Leak":"filepath:/secret"},"headers":{}}}`,
+		withRole(key))
+	if put.Code != http.StatusForbidden {
+		t.Fatalf("duplicate headers put %d %s", put.Code, put.Body.String())
+	}
+}
+
+func TestFilepathMaxBytesErrorHidesFileContents(t *testing.T) {
+	t.Parallel()
+
+	contents := "not-a-byte-size"
+
+	path := filepath.Join(t.TempDir(), "max.txt")
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	unpack := testAuthUnpackerr(t)
+	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
+	unpack.snapshotFileConfig()
+
+	body := mustJSON(t, map[string]any{
+		"buffer": 20000,
+		"folder": map[string]any{"tv": map[string]string{"path": t.TempDir(), "maxBytes": filePrefix + path}},
+	})
+
+	admin := doAuth(t, unpack, http.MethodPut, "/api/config/folders", body, putKey(unpack))
+	if admin.Code != http.StatusBadRequest {
+		t.Fatalf("admin folder put %d %s", admin.Code, admin.Body.String())
+	}
+
+	if strings.Contains(admin.Body.String(), contents) {
+		t.Fatalf("admin error echoed maxBytes file: %s", admin.Body.String())
 	}
 }

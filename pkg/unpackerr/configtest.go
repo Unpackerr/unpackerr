@@ -94,7 +94,7 @@ func (u *Unpackerr) configTestHandler(response http.ResponseWriter, request *htt
 	if !info.allows(PermAll) {
 		var guardErr error
 
-		postedOnly, guardErr = u.guardConfigTest(section, body)
+		postedOnly, guardErr = u.guardConfigTest(section, raw, body)
 		if guardErr != nil {
 			writeJSON(response, http.StatusForbidden, map[string]string{"error": guardErr.Error()})
 			return
@@ -168,8 +168,10 @@ func (u *Unpackerr) starrTestConfig(
 		cfg.Password = ""
 	}
 
-	if err := expandFilepaths(&cfg); err != nil {
-		return "", StarrConfig{}, err
+	if !postedOnly {
+		if err := expandFilepaths(&cfg); err != nil {
+			return "", StarrConfig{}, err
+		}
 	}
 
 	if err := requireStarrTestAccess(cfg); err != nil {
@@ -336,8 +338,10 @@ func (u *Unpackerr) hookTestConfig(
 		u.overlayEnvHookHeaders(section, strings.TrimSpace(body.Slug), hook)
 	}
 
-	if err := expandFilepaths(hook); err != nil {
-		return nil, 0, "", err
+	if !postedOnly {
+		if err := expandFilepaths(hook); err != nil {
+			return nil, 0, "", err
+		}
 	}
 
 	if section != SectionCmdhooks {

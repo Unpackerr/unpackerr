@@ -1,11 +1,11 @@
 package unpackerr
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
-	"strconv"
+	"reflect"
 	"strings"
 )
 
@@ -17,28 +17,46 @@ var (
 // guardConfigPut rejects a non-admin write that adds a file reference or
 // moves a URL that still has a stored file or env secret.
 func (u *Unpackerr) guardConfigPut(section ConfigSection, raw json.RawMessage) error {
+	if err := rejectDuplicateJSONKeys(raw); err != nil {
+		return err
+	}
+
 	u.configMu.RLock()
-	stored := u.fileSectionJSONLocked(section)
+	stored := u.fileSectionValueLocked(section)
 	env := u.envUsed
 	u.configMu.RUnlock()
 
-	return checkSectionWrite(section, stored, raw, env)
+	next, err := decodeSectionValue(section, raw)
+	if err != nil {
+		return err
+	}
+
+	if err := checkTypedFileRefs(section, stored, next); err != nil {
+		return err
+	}
+
+	return checkTypedURLLocks(section, stored, next, env)
 }
 
 // guardConfigTest rejects new file references. A changed URL returns
 // postedOnly so the probe does not reuse stored secrets.
-func (u *Unpackerr) guardConfigTest(section ConfigSection, body configTestRequest) (bool, error) {
+func (u *Unpackerr) guardConfigTest(section ConfigSection, raw json.RawMessage, body configTestRequest) (bool, error) {
+	if err := rejectDuplicateJSONKeys(raw); err != nil {
+		return false, err
+	}
+
 	u.configMu.RLock()
-	stored := u.fileSectionJSONLocked(section)
-	liveURL := u.liveInstanceURLLocked(section, strings.TrimSpace(body.Slug))
+	stored := u.fileInstanceLocked(section, strings.TrimSpace(body.Slug))
+	storedURL := fileInstanceURL(stored)
+
 	u.configMu.RUnlock()
 
-	if err := checkTestFileRefs(stored, body); err != nil {
+	if err := checkTestFileRefs(strings.TrimSpace(body.Slug), stored, body); err != nil {
 		return false, err
 	}
 
 	posted := strings.TrimSpace(body.URL)
-	if posted != "" && liveURL != "" && posted != liveURL {
+	if posted != "" && storedURL != "" && posted != storedURL {
 		if err := rejectPostedFileRefs(body); err != nil {
 			return false, err
 		}
@@ -49,46 +67,59 @@ func (u *Unpackerr) guardConfigTest(section ConfigSection, body configTestReques
 	return false, nil
 }
 
-func (u *Unpackerr) fileSectionJSONLocked(section ConfigSection) json.RawMessage {
+func (u *Unpackerr) fileSectionValueLocked(section ConfigSection) any {
 	if u.fileConfig == nil {
-		return json.RawMessage(`{}`)
+		return nil
 	}
 
-	payload := configSectionFrom(cloneConfig(u.fileConfig), section)
-
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-
-	return raw
+	return configSectionFrom(cloneConfig(u.fileConfig), section)
 }
 
-func (u *Unpackerr) liveInstanceURLLocked(section ConfigSection, slug string) string {
-	if slug == "" || u.Config == nil {
-		return ""
+func (u *Unpackerr) fileInstanceLocked(section ConfigSection, slug string) any {
+	if slug == "" || u.fileConfig == nil {
+		return nil
 	}
 
 	switch section {
 	case SectionSonarr:
-		return starrURL(u.Sonarr, slug)
+		return u.fileConfig.Sonarr[slug]
 	case SectionRadarr:
-		return starrURL(u.Radarr, slug)
+		return u.fileConfig.Radarr[slug]
 	case SectionLidarr:
-		return starrURL(u.Lidarr, slug)
+		return u.fileConfig.Lidarr[slug]
 	case SectionReadarr:
-		return starrURL(u.Readarr, slug)
+		return u.fileConfig.Readarr[slug]
 	case SectionWebhooks:
-		return hookURL(u.Webhook, slug)
+		return u.fileConfig.Webhook[slug]
 	case SectionCmdhooks:
-		return hookURL(u.Cmdhook, slug)
+		return u.fileConfig.Cmdhook[slug]
+	default:
+		return nil
+	}
+}
+
+func fileInstanceURL(instance any) string {
+	switch typed := instance.(type) {
+	case *SonarrConfig:
+		return starrFileURL(typed)
+	case *RadarrConfig:
+		return starrFileURL(typed)
+	case *LidarrConfig:
+		return starrFileURL(typed)
+	case *ReadarrConfig:
+		return starrFileURL(typed)
+	case *WebhookConfig:
+		if typed == nil {
+			return ""
+		}
+
+		return strings.TrimSpace(typed.URL)
 	default:
 		return ""
 	}
 }
 
-func starrURL[T any, P starrApp[T]](items InstanceMap[T], slug string) string {
-	item := items[slug]
+func starrFileURL[T any, P starrApp[T]](item *T) string {
 	if item == nil {
 		return ""
 	}
@@ -96,199 +127,215 @@ func starrURL[T any, P starrApp[T]](items InstanceMap[T], slug string) string {
 	return strings.TrimSpace(asStarr[T, P](item).conf().URL)
 }
 
-func hookURL(items InstanceMap[WebhookConfig], slug string) string {
-	item := items[slug]
-	if item == nil {
-		return ""
-	}
-
-	return strings.TrimSpace(item.URL)
-}
-
-func checkSectionWrite(section ConfigSection, stored, next json.RawMessage, env map[string]string) error {
-	storedVal, err := decodeGuardJSON(stored)
-	if err != nil {
-		return err
-	}
-
-	nextVal, err := decodeGuardJSON(normalizeGuardJSON(next))
-	if err != nil {
-		return err
-	}
-
-	if err := rejectAmbiguousKeys(nextVal); err != nil {
-		return err
-	}
-
-	if err := checkFileRefs(section, "", storedVal, nextVal); err != nil {
-		return err
-	}
-
-	return checkURLLocks(section, storedVal, nextVal, env)
-}
-
-func checkTestFileRefs(stored json.RawMessage, body configTestRequest) error {
-	storedVal, err := decodeGuardJSON(stored)
-	if err != nil {
-		return err
-	}
-
-	slug := strings.TrimSpace(body.Slug)
-	instance := mapValue(storedVal, slug)
-
-	fields := map[string]string{
-		"url":          body.URL,
-		"apiKey":       body.APIKey,
-		"command":      body.Command,
-		"token":        body.Token,
-		"templatePath": body.TemplatePath,
-		"nickname":     body.Nickname,
-		"channel":      body.Channel,
-		"contentType":  body.ContentType,
-		"template":     body.Template,
-		"name":         body.Name,
-	}
-
-	for field, value := range fields {
-		if err := checkOneFileRef(slug, field, mapString(instance, field), value); err != nil {
-			return err
-		}
-	}
-
-	for name, value := range body.Headers {
-		if err := checkOneFileRef(slug, "headers."+name, headerValue(instance, name), value); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func checkFileRefs(section ConfigSection, path string, stored, next any) error {
-	switch typed := next.(type) {
-	case string:
-		return checkOneFileRef(path, "", storedString(stored), typed)
-	case map[string]any:
-		return checkMapFileRefs(section, path, stored, typed)
-	case []any:
-		return checkListFileRefs(section, path, stored, typed)
-	}
-
-	return nil
-}
-
-func checkMapFileRefs(section ConfigSection, path string, stored any, next map[string]any) error {
-	storedMap, _ := stored.(map[string]any)
-
-	for key, value := range next {
-		child := key
-		if path != "" {
-			child = path + "." + key
-		}
-
-		if locked, err := checkLockedField(section, child, key, storedMap, value); locked || err != nil {
-			if err != nil {
-				return err
-			}
-
-			continue
-		}
-
-		if err := checkFileRefs(section, child, mapValueFoldAny(storedMap, key), value); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func checkLockedField(section ConfigSection, child, key string, stored map[string]any, value any) (bool, error) {
-	if section == SectionGeneral && strings.EqualFold(key, "logFile") {
-		storedLog := storedString(mapValueFoldAny(stored, "logFile"))
-		if fmt.Sprint(value) != storedLog && strings.TrimSpace(fmt.Sprint(value)) != "" {
-			return true, fmt.Errorf("%w: logFile can only be changed by an admin", errConfigGuard)
-		}
-
-		return true, nil
-	}
-
-	if !strings.EqualFold(key, "templatePath") {
-		return false, nil
-	}
-
-	next := strings.TrimSpace(fmt.Sprint(value))
-	storedPath := storedString(mapValueFoldAny(stored, "templatePath"))
-
-	if next != "" && next != strings.TrimSpace(storedPath) {
-		return true, fmt.Errorf("%w: %s can only be changed by an admin", errConfigGuard, child)
-	}
-
-	return true, nil
-}
-
-func checkListFileRefs(section ConfigSection, path string, stored any, next []any) error {
-	storedList, _ := stored.([]any)
-
-	for idx, value := range next {
-		var prev any
-		if idx < len(storedList) {
-			prev = storedList[idx]
-		}
-
-		if err := checkFileRefs(section, path+"."+strconv.Itoa(idx), prev, value); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func checkOneFileRef(slug, field, stored, next string) error {
-	next = strings.TrimSpace(next)
-	if !strings.HasPrefix(next, filePrefix) {
-		if field == "templatePath" && next != "" && next != strings.TrimSpace(stored) {
-			return fmt.Errorf("%w: %s templatePath can only be changed by an admin", errConfigGuard, slug)
-		}
-
-		return nil
-	}
-
-	if next == strings.TrimSpace(stored) {
-		return nil
-	}
-
-	where := slug
-	if field != "" {
-		where = slug + " " + field
-	}
-
-	return fmt.Errorf("%w: %s filepath can only be changed by an admin", errConfigGuard, strings.TrimSpace(where))
-}
-
-func checkURLLocks(section ConfigSection, stored, next any, env map[string]string) error {
+func decodeSectionValue(section ConfigSection, raw json.RawMessage) (any, error) {
 	switch section {
-	case SectionSonarr, SectionRadarr, SectionLidarr, SectionReadarr, SectionWebhooks, SectionCmdhooks:
+	case SectionGeneral:
+		var next generalConfig
+		if err := unmarshalObject(raw, &next); err != nil {
+			return nil, err
+		}
+
+		return next, nil
+	case SectionSonarr:
+		return decodeInstances[SonarrConfig](raw)
+	case SectionRadarr:
+		return decodeInstances[RadarrConfig](raw)
+	case SectionLidarr:
+		return decodeInstances[LidarrConfig](raw)
+	case SectionReadarr:
+		return decodeInstances[ReadarrConfig](raw)
+	case SectionFolders:
+		var next foldersConfigAPI
+		if err := unmarshalObject(raw, &next); err != nil {
+			return nil, err
+		}
+
+		return next, nil
+	case SectionHooks:
+		var next HooksConfig
+		if err := unmarshalObject(raw, &next); err != nil {
+			return nil, err
+		}
+
+		return next, nil
+	case SectionWebhooks, SectionCmdhooks:
+		return decodeInstances[WebhookConfig](raw)
+	default:
+		return struct{}{}, nil
+	}
+}
+
+func decodeInstances[T any](raw json.RawMessage) (InstanceMap[T], error) {
+	var list InstanceMap[T]
+	if err := unmarshalInstances(raw, &list); err != nil {
+		return nil, err
+	}
+
+	return list, nil
+}
+
+func checkTypedFileRefs(section ConfigSection, stored, next any) error {
+	return walkFileRefs(section, "", stored, next)
+}
+
+func walkFileRefs(section ConfigSection, path string, stored, next any) error {
+	nextVal := reflect.ValueOf(next)
+	if !nextVal.IsValid() {
+		return nil
+	}
+
+	for nextVal.Kind() == reflect.Pointer {
+		if nextVal.IsNil() {
+			return nil
+		}
+
+		nextVal = nextVal.Elem()
+	}
+
+	storedVal := reflect.ValueOf(stored)
+	for storedVal.IsValid() && storedVal.Kind() == reflect.Pointer {
+		if storedVal.IsNil() {
+			storedVal = reflect.Value{}
+			break
+		}
+
+		storedVal = storedVal.Elem()
+	}
+
+	switch nextVal.Kind() {
+	case reflect.String:
+		return checkTypedString(section, path, storedStringValue(storedVal), nextVal.String())
+	case reflect.Struct:
+		return walkStructFileRefs(section, path, storedVal, nextVal)
+	case reflect.Map:
+		return walkMapFileRefs(section, path, storedVal, nextVal)
+	case reflect.Slice, reflect.Array:
+		return walkSliceFileRefs(section, path, storedVal, nextVal)
 	default:
 		return nil
 	}
+}
 
-	nextMap, ok := next.(map[string]any)
-	if !ok {
-		return nil
-	}
-
-	storedMap, _ := stored.(map[string]any)
-	prefix := envPrefixForSection(section)
-
-	for slug, value := range nextMap {
-		nextInst, _ := value.(map[string]any)
-		storedInst, _ := storedMap[slug].(map[string]any)
-
-		if !instanceLocked(prefix, slug, storedInst, env) {
+func walkStructFileRefs(section ConfigSection, path string, stored, next reflect.Value) error {
+	typ := next.Type()
+	for idx := range typ.NumField() {
+		field := typ.Field(idx)
+		if field.PkgPath != "" || jsonFieldName(field) == "-" {
 			continue
 		}
 
-		if strings.TrimSpace(mapStringFold(nextInst, "url")) != strings.TrimSpace(mapStringFold(storedInst, "url")) {
+		child := jsonFieldName(field)
+		if path != "" {
+			child = path + "." + child
+		}
+
+		var storedField reflect.Value
+		if stored.IsValid() && stored.Kind() == reflect.Struct && idx < stored.NumField() {
+			storedField = stored.Field(idx)
+		}
+
+		if err := walkFileRefs(section, child, valueInterface(storedField), valueInterface(next.Field(idx))); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func walkMapFileRefs(section ConfigSection, path string, stored, next reflect.Value) error {
+	for _, key := range next.MapKeys() {
+		name := fmt.Sprint(key.Interface())
+
+		child := name
+		if path != "" {
+			child = path + "." + name
+		}
+
+		var storedChild any
+
+		if stored.IsValid() && stored.Kind() == reflect.Map {
+			if found := stored.MapIndex(key); found.IsValid() {
+				storedChild = valueInterface(found)
+			}
+		}
+
+		if err := walkFileRefs(section, child, storedChild, valueInterface(next.MapIndex(key))); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func walkSliceFileRefs(section ConfigSection, path string, stored, next reflect.Value) error {
+	for idx := range next.Len() {
+		var storedChild any
+		if stored.IsValid() && (stored.Kind() == reflect.Slice || stored.Kind() == reflect.Array) && idx < stored.Len() {
+			storedChild = valueInterface(stored.Index(idx))
+		}
+
+		child := fmt.Sprintf("%s.%d", path, idx)
+		if err := walkFileRefs(section, child, storedChild, valueInterface(next.Index(idx))); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkTypedString(section ConfigSection, path, stored, next string) error {
+	next = strings.TrimSpace(next)
+
+	field := path
+	if _, last, ok := strings.CutLast(path, "."); ok {
+		field = last
+	}
+
+	if section == SectionGeneral && field == "logFile" && next != "" && next != strings.TrimSpace(stored) {
+		return fmt.Errorf("%w: logFile can only be changed by an admin", errConfigGuard)
+	}
+
+	if field == "templatePath" && next != "" && next != strings.TrimSpace(stored) {
+		return fmt.Errorf("%w: %s can only be changed by an admin", errConfigGuard, path)
+	}
+
+	if !strings.HasPrefix(next, filePrefix) || next == strings.TrimSpace(stored) {
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s filepath can only be changed by an admin", errConfigGuard, path)
+}
+
+func checkTypedURLLocks(section ConfigSection, stored, next any, env map[string]string) error {
+	nextMap := reflect.ValueOf(next)
+	if !nextMap.IsValid() || nextMap.Kind() != reflect.Map {
+		return nil
+	}
+
+	storedMap := reflect.ValueOf(stored)
+
+	prefix := envPrefixForSection(section)
+	if prefix == "" {
+		return nil
+	}
+
+	for _, key := range nextMap.MapKeys() {
+		slug := fmt.Sprint(key.Interface())
+		nextInst := valueInterface(nextMap.MapIndex(key))
+
+		var storedInst any
+
+		if storedMap.IsValid() && storedMap.Kind() == reflect.Map {
+			if found := storedMap.MapIndex(key); found.IsValid() {
+				storedInst = valueInterface(found)
+			}
+		}
+
+		if !typedInstanceLocked(prefix, slug, storedInst, env) {
+			continue
+		}
+
+		if hookOrStarrURL(nextInst) != hookOrStarrURL(storedInst) {
 			return fmt.Errorf("%w: %s url is locked while a file or env secret is set", errConfigGuard, slug)
 		}
 	}
@@ -296,8 +343,34 @@ func checkURLLocks(section ConfigSection, stored, next any, env map[string]strin
 	return nil
 }
 
-func instanceLocked(prefix, slug string, stored map[string]any, env map[string]string) bool {
-	if containsFileRef(stored) || strings.TrimSpace(mapStringFold(stored, "templatePath")) != "" {
+func hookOrStarrURL(instance any) string {
+	if url := fileInstanceURL(instance); url != "" {
+		return url
+	}
+
+	value := reflect.ValueOf(instance)
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return ""
+		}
+
+		value = value.Elem()
+	}
+
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return ""
+	}
+
+	field := value.FieldByName("URL")
+	if field.IsValid() && field.Kind() == reflect.String {
+		return strings.TrimSpace(field.String())
+	}
+
+	return ""
+}
+
+func typedInstanceLocked(prefix, slug string, stored any, env map[string]string) bool {
+	if typedContainsFileRef(stored) || typedTemplatePath(stored) != "" {
 		return true
 	}
 
@@ -311,21 +384,303 @@ func instanceLocked(prefix, slug string, stored map[string]any, env map[string]s
 	return false
 }
 
-func containsFileRef(value any) bool {
-	switch typed := value.(type) {
-	case string:
-		return strings.HasPrefix(strings.TrimSpace(typed), filePrefix)
-	case map[string]any:
-		for _, child := range typed {
-			if containsFileRef(child) {
-				return true
-			}
+func typedContainsFileRef(value any) bool {
+	found := false
+	_ = walkStrings(value, func(text string) {
+		if strings.HasPrefix(strings.TrimSpace(text), filePrefix) {
+			found = true
 		}
-	case []any:
-		return slices.ContainsFunc(typed, containsFileRef)
+	})
+
+	return found
+}
+
+func typedTemplatePath(value any) string {
+	var path string
+
+	_ = walkNamedStrings(value, "templatePath", func(text string) {
+		path = strings.TrimSpace(text)
+	})
+
+	return path
+}
+
+func checkTestFileRefs(slug string, stored any, body configTestRequest) error {
+	fields := map[string]string{
+		"url": body.URL, "apiKey": body.APIKey, "command": body.Command, "token": body.Token,
+		"templatePath": body.TemplatePath, "nickname": body.Nickname, "channel": body.Channel,
+		"contentType": body.ContentType, "template": body.Template, "name": body.Name,
 	}
 
-	return false
+	for field, value := range fields {
+		if err := checkTypedString("", slug+"."+field, storedFieldString(stored, field), value); err != nil {
+			return err
+		}
+	}
+
+	for name, value := range body.Headers {
+		if err := checkTypedString("", slug+".headers."+name, storedHeader(stored, name), value); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func rejectPostedFileRefs(body configTestRequest) error {
+	leaked := false
+	_ = walkStrings(body, func(text string) {
+		if strings.HasPrefix(strings.TrimSpace(text), filePrefix) {
+			leaked = true
+		}
+	})
+
+	if leaked || strings.TrimSpace(body.TemplatePath) != "" {
+		return fmt.Errorf("%w: file references cannot be sent to a different url", errConfigGuard)
+	}
+
+	return nil
+}
+
+func storedFieldString(stored any, jsonName string) string {
+	var found string
+
+	_ = walkNamedStrings(stored, jsonName, func(text string) {
+		found = text
+	})
+
+	return found
+}
+
+func storedHeader(stored any, name string) string {
+	value := reflect.ValueOf(stored)
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return ""
+		}
+
+		value = value.Elem()
+	}
+
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return ""
+	}
+
+	headers := value.FieldByName("Headers")
+	if !headers.IsValid() || headers.Kind() != reflect.Map {
+		return ""
+	}
+
+	item := headers.MapIndex(reflect.ValueOf(name))
+	if !item.IsValid() {
+		return ""
+	}
+
+	return item.String()
+}
+
+func folderPutError(files, expanded InstanceMap[FolderConfig], err error) error {
+	msg := err.Error()
+	changed := false
+
+	for slug, folder := range files {
+		if folder == nil || !typedContainsFileRef(folder) {
+			continue
+		}
+
+		live := expanded[slug]
+		if live == nil {
+			continue
+		}
+
+		_ = walkStrings(live, func(text string) {
+			text = strings.TrimSpace(text)
+			if text != "" && strings.Contains(msg, text) {
+				msg = strings.ReplaceAll(msg, text, slug)
+				changed = true
+			}
+		})
+	}
+
+	if !changed {
+		return err
+	}
+
+	return fmt.Errorf("%w: %s", errFolderPath, msg)
+}
+
+func rejectDuplicateJSONKeys(raw json.RawMessage) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	return scanJSONKeys(decoder)
+}
+
+func scanJSONKeys(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errInvalidJSON, err)
+	}
+
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+
+	switch delim {
+	case '{':
+		seen := map[string]struct{}{}
+
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return fmt.Errorf("%w: %w", errInvalidJSON, err)
+			}
+
+			key, _ := keyToken.(string)
+			if _, exists := seen[key]; exists {
+				return fmt.Errorf("%w: duplicate field %s", errConfigGuard, key)
+			}
+
+			seen[key] = struct{}{}
+
+			if err := scanJSONKeys(decoder); err != nil {
+				return err
+			}
+		}
+
+		_, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("%w: %w", errInvalidJSON, err)
+		}
+	case '[':
+		for decoder.More() {
+			if err := scanJSONKeys(decoder); err != nil {
+				return err
+			}
+		}
+
+		_, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("%w: %w", errInvalidJSON, err)
+		}
+	}
+
+	return nil
+}
+
+func jsonFieldName(field reflect.StructField) string {
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	if name == "" {
+		return field.Name
+	}
+
+	return name
+}
+
+func storedStringValue(value reflect.Value) string {
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return ""
+		}
+
+		value = value.Elem()
+	}
+
+	if value.IsValid() && value.Kind() == reflect.String {
+		return value.String()
+	}
+
+	return ""
+}
+
+func valueInterface(value reflect.Value) any {
+	if !value.IsValid() || !value.CanInterface() {
+		return nil
+	}
+
+	return value.Interface()
+}
+
+func walkStrings(value any, visit func(string)) error {
+	return walkNamedStrings(value, "", visit)
+}
+
+func walkNamedStrings(value any, want string, visit func(string)) error {
+	current := reflect.ValueOf(value)
+	return walkNamedStringValue(current, "", want, visit)
+}
+
+func walkNamedStringValue(value reflect.Value, path, want string, visit func(string)) error {
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return nil
+		}
+
+		value = value.Elem()
+	}
+
+	if !value.IsValid() {
+		return nil
+	}
+
+	switch value.Kind() {
+	case reflect.String:
+		if want == "" || path == want || strings.HasSuffix(path, "."+want) {
+			visit(value.String())
+		}
+	case reflect.Struct:
+		return walkNamedStructStrings(value, path, want, visit)
+	case reflect.Map:
+		return walkNamedMapStrings(value, path, want, visit)
+	case reflect.Slice, reflect.Array:
+		return walkNamedSliceStrings(value, path, want, visit)
+	}
+
+	return nil
+}
+
+func walkNamedStructStrings(value reflect.Value, path, want string, visit func(string)) error {
+	for idx := range value.NumField() {
+		field := value.Type().Field(idx)
+		if field.PkgPath != "" || jsonFieldName(field) == "-" {
+			continue
+		}
+
+		child := jsonFieldName(field)
+		if path != "" {
+			child = path + "." + child
+		}
+
+		if err := walkNamedStringValue(value.Field(idx), child, want, visit); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func walkNamedMapStrings(value reflect.Value, path, want string, visit func(string)) error {
+	for _, key := range value.MapKeys() {
+		child := fmt.Sprint(key.Interface())
+		if path != "" {
+			child = path + "." + child
+		}
+
+		if err := walkNamedStringValue(value.MapIndex(key), child, want, visit); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func walkNamedSliceStrings(value reflect.Value, path, want string, visit func(string)) error {
+	for idx := range value.Len() {
+		if err := walkNamedStringValue(value.Index(idx), path, want, visit); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func envPrefixForSection(section ConfigSection) string {
@@ -345,172 +700,6 @@ func envPrefixForSection(section ConfigSection) string {
 	default:
 		return ""
 	}
-}
-
-func normalizeGuardJSON(raw json.RawMessage) json.RawMessage {
-	trimmed := strings.TrimSpace(string(raw))
-	if !strings.HasPrefix(trimmed, "[") {
-		return raw
-	}
-
-	var list []json.RawMessage
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return raw
-	}
-
-	out := make(map[string]json.RawMessage, len(list))
-	for idx, item := range list {
-		out[strconv.Itoa(idx)] = item
-	}
-
-	encoded, err := json.Marshal(out)
-	if err != nil {
-		return raw
-	}
-
-	return encoded
-}
-
-func decodeGuardJSON(raw json.RawMessage) (any, error) {
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return map[string]any{}, nil
-	}
-
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, fmt.Errorf("%w: %w", errInvalidJSON, err)
-	}
-
-	return value, nil
-}
-
-func mapValue(value any, key string) map[string]any {
-	obj, _ := value.(map[string]any)
-	if obj == nil || key == "" {
-		return nil
-	}
-
-	child, _ := mapValueFoldAny(obj, key).(map[string]any)
-
-	return child
-}
-
-func mapString(value map[string]any, key string) string {
-	return mapStringFold(value, key)
-}
-
-func mapStringFold(value map[string]any, key string) string {
-	text, _ := mapValueFoldAny(value, key).(string)
-
-	return text
-}
-
-func mapValueFoldAny(value map[string]any, key string) any {
-	if value == nil {
-		return nil
-	}
-
-	if found, ok := value[key]; ok {
-		return found
-	}
-
-	for name, found := range value {
-		if strings.EqualFold(name, key) {
-			return found
-		}
-	}
-
-	return nil
-}
-
-func rejectAmbiguousKeys(value any) error {
-	switch typed := value.(type) {
-	case map[string]any:
-		seen := make(map[string]string, len(typed))
-		for key, child := range typed {
-			fold := strings.ToLower(key)
-			if prev, ok := seen[fold]; ok && prev != key {
-				return fmt.Errorf("%w: ambiguous field %s", errConfigGuard, key)
-			}
-
-			seen[fold] = key
-
-			if err := rejectAmbiguousKeys(child); err != nil {
-				return err
-			}
-		}
-	case []any:
-		for _, child := range typed {
-			if err := rejectAmbiguousKeys(child); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-func rejectPostedFileRefs(body configTestRequest) error {
-	fields := []string{
-		body.URL, body.APIKey, body.Command, body.Token, body.ContentType,
-		body.Template, body.TemplatePath, body.Nickname, body.Channel, body.Name,
-	}
-	for _, value := range fields {
-		if strings.HasPrefix(strings.TrimSpace(value), filePrefix) {
-			return fmt.Errorf("%w: filepath cannot be sent to a different url", errConfigGuard)
-		}
-	}
-
-	if strings.TrimSpace(body.TemplatePath) != "" {
-		return fmt.Errorf("%w: templatePath cannot be sent to a different url", errConfigGuard)
-	}
-
-	for _, value := range body.Headers {
-		if strings.HasPrefix(strings.TrimSpace(value), filePrefix) {
-			return fmt.Errorf("%w: filepath cannot be sent to a different url", errConfigGuard)
-		}
-	}
-
-	return nil
-}
-
-func storedString(value any) string {
-	text, _ := value.(string)
-
-	return text
-}
-
-func headerValue(instance map[string]any, name string) string {
-	headers, _ := instance["headers"].(map[string]any)
-
-	return mapString(headers, name)
-}
-
-func folderPutError(files, expanded InstanceMap[FolderConfig], err error) error {
-	msg := err.Error()
-	changed := false
-
-	for slug, folder := range files {
-		if folder == nil || !strings.HasPrefix(strings.TrimSpace(folder.Path), filePrefix) {
-			continue
-		}
-
-		live := expanded[slug]
-		if live == nil || live.Path == "" || live.Path == folder.Path {
-			continue
-		}
-
-		if strings.Contains(msg, live.Path) {
-			msg = strings.ReplaceAll(msg, live.Path, slug)
-			changed = true
-		}
-	}
-
-	if !changed {
-		return err
-	}
-
-	return fmt.Errorf("%w: %s", errFolderPath, msg)
 }
 
 func (u *Unpackerr) warnWebserverWriteRoles() {

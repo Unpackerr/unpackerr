@@ -44,7 +44,6 @@
     show-header="false"
     allow-server-selection="false"
     allow-authentication="true"
-    load-fonts="false"
     style="height: calc(100vh - 160px); width: 100%"
   ></rapi-doc>
 {:else}

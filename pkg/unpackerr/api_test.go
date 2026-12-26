@@ -345,6 +345,10 @@ func TestConfigEnv(t *testing.T) {
 	t.Parallel()
 
 	unpack := testAuthUnpackerr(t)
+	unpack.Config.Debug = true
+	unpack.Sonarr = InstanceMap[SonarrConfig]{"0": {}}
+	unpack.Sonarr["0"].APIKey = "secret-from-env"
+	unpack.Sonarr["0"].HTTPPass = "basic-auth-pass"
 	unpack.envUsed = map[string]string{ //nolint:gosec // test fixtures, not live secrets
 		"DEBUG":              "true",
 		"SONARR_0_API_KEY":   "secret-from-env",
@@ -355,20 +359,7 @@ func TestConfigEnv(t *testing.T) {
 		t.Fatalf("env unauth %d", rec.Code)
 	}
 
-	withAdmin := func(req *http.Request) {
-		req.Header.Set(headerAPIKey, unpack.Webserver.adminAPIKey())
-	}
-
-	adminRec := doAuth(t, unpack, http.MethodGet, "/api/config/env", "", withAdmin)
-	if adminRec.Code != http.StatusOK {
-		t.Fatalf("env %d %s", adminRec.Code, adminRec.Body.String())
-	}
-
-	var admin map[string]string
-	if err := json.Unmarshal(adminRec.Body.Bytes(), &admin); err != nil {
-		t.Fatal(err)
-	}
-
+	admin := getEnvMap(t, unpack, unpack.Webserver.adminAPIKey())
 	if admin["DEBUG"] != "true" || admin["SONARR_0_API_KEY"] != "secret-from-env" ||
 		admin["SONARR_0_HTTP_PASS"] != "basic-auth-pass" {
 		t.Fatalf("admin env %v", admin)
@@ -384,21 +375,17 @@ func TestConfigEnv(t *testing.T) {
 		Roles: []string{"envread"},
 	})
 
-	readRec := doAuth(t, unpack, http.MethodGet, "/api/config/env", "", func(req *http.Request) {
-		req.Header.Set(headerAPIKey, readKey)
-	})
-	if readRec.Code != http.StatusOK {
-		t.Fatalf("env read %d %s", readRec.Code, readRec.Body.String())
-	}
-
-	var limited map[string]string
-	if err := json.Unmarshal(readRec.Body.Bytes(), &limited); err != nil {
-		t.Fatal(err)
-	}
-
-	if limited["DEBUG"] != "true" || limited["SONARR_0_API_KEY"] != "" ||
-		limited["SONARR_0_HTTP_PASS"] != "" {
+	limited := getEnvMap(t, unpack, readKey)
+	if limited["DEBUG"] != "true" {
 		t.Fatalf("limited env %v", limited)
+	}
+
+	if _, ok := limited["SONARR_0_API_KEY"]; ok {
+		t.Fatalf("general reader saw sonarr env %v", limited)
+	}
+
+	if _, ok := limited["SONARR_0_HTTP_PASS"]; ok {
+		t.Fatalf("general reader saw sonarr env %v", limited)
 	}
 }
 
@@ -434,6 +421,26 @@ func TestConfigEnvUIPasswordAlwaysRedacted(t *testing.T) {
 func TestConfigEnvRedactsHookHeaders(t *testing.T) {
 	t.Parallel()
 
+	unpack := hookHeaderEnvUnpackerr(t)
+
+	admin := getEnvMap(t, unpack, unpack.Webserver.adminAPIKey())
+	if admin["WEBHOOK_discord_HEADERS_Authorization"] != "Bearer tok" ||
+		admin["WEBHOOK_discord_HEADERS_Title"] != "Unpackerr" {
+		t.Fatalf("admin env %v", admin)
+	}
+
+	limited := getEnvMap(t, unpack, addEnvRole(t, unpack, "envread", "H", PermReadConfig(SectionGeneral)))
+	if len(limited) != 0 {
+		t.Fatalf("general reader saw webhook env %v", limited)
+	}
+
+	assertWebhookHeaderEnv(t, getEnvMap(t, unpack,
+		addEnvRole(t, unpack, "hookread", "W", PermReadConfig(SectionWebhooks))))
+}
+
+func hookHeaderEnvUnpackerr(t *testing.T) *Unpackerr {
+	t.Helper()
+
 	unpack := testAuthUnpackerr(t)
 	unpack.envUsed = map[string]string{
 		"WEBHOOK_discord_HEADERS_Authorization":           "Bearer tok",
@@ -443,53 +450,212 @@ func TestConfigEnvRedactsHookHeaders(t *testing.T) {
 		"WEBHOOK_discord_HEADERS_CF-Access-Client-Id":     "id",
 	}
 
-	adminRec := doAuth(t, unpack, http.MethodGet, "/api/config/env", "", func(req *http.Request) {
-		req.Header.Set(headerAPIKey, unpack.Webserver.adminAPIKey())
+	return unpack
+}
+
+func addEnvRole(t *testing.T, unpack *Unpackerr, name, prefix, perm string) string {
+	t.Helper()
+
+	key := strings.Repeat(prefix, apiKeyMinLen)
+
+	if unpack.Webserver.Roles == nil {
+		unpack.Webserver.Roles = map[string]Role{}
+	}
+
+	unpack.Webserver.Roles[name] = Role{Permissions: []string{perm}}
+	unpack.Webserver.APIKeys = append(unpack.Webserver.APIKeys, APIKey{
+		Name:  name,
+		Key:   key,
+		Roles: []string{name},
 	})
-	if adminRec.Code != http.StatusOK {
-		t.Fatalf("env %d %s", adminRec.Code, adminRec.Body.String())
+
+	return key
+}
+
+func assertWebhookHeaderEnv(t *testing.T, hooks map[string]string) {
+	t.Helper()
+
+	if hooks["WEBHOOK_discord_HEADERS_Authorization"] != "" ||
+		hooks["WEBHOOK_discord_HEADERS_CF-Access-Client-Secret"] != "" ||
+		hooks["WEBHOOK_discord_HEADERS_X-Api-Key"] != "" {
+		t.Fatalf("webhook reader leaked header secrets %v", hooks)
 	}
 
-	var admin map[string]string
-	if err := json.Unmarshal(adminRec.Body.Bytes(), &admin); err != nil {
-		t.Fatal(err)
+	if _, ok := hooks["WEBHOOK_discord_HEADERS_Authorization"]; !ok {
+		t.Fatalf("webhook reader lost secret header keys %v", hooks)
 	}
 
-	if admin["WEBHOOK_discord_HEADERS_Authorization"] != "Bearer tok" ||
-		admin["WEBHOOK_discord_HEADERS_Title"] != "Unpackerr" {
+	if hooks["WEBHOOK_discord_HEADERS_Title"] != "Unpackerr" ||
+		hooks["WEBHOOK_discord_HEADERS_CF-Access-Client-Id"] != "id" {
+		t.Fatalf("webhook reader hid non-secrets %v", hooks)
+	}
+}
+
+func TestConfigEnvFilteredBySection(t *testing.T) {
+	t.Parallel()
+
+	unpack := testAuthUnpackerr(t)
+	unpack.Config.Debug = true
+	unpack.Passwords = StringSlice{"archive-secret"}
+	unpack.Sonarr = InstanceMap[SonarrConfig]{"0": {}}
+	unpack.Sonarr["0"].URL = "http://127.0.0.1:8989"
+	unpack.Sonarr["0"].APIKey = "secret-from-env"
+	unpack.Webhook = InstanceMap[WebhookConfig]{
+		"0": {URL: "https://hooks.example/secret"},
+	}
+	unpack.envUsed = map[string]string{
+		"DEBUG":            "true",
+		"PASSWORD_0":       "archive-secret",
+		"SONARR_0_URL":     "http://127.0.0.1:8989",
+		"SONARR_0_API_KEY": "secret-from-env",
+		"WEBHOOK_0_URL":    "https://hooks.example/secret",
+		"UNMATCHED_THING":  "nope",
+	}
+
+	statsKey := strings.Repeat("S", apiKeyMinLen)
+	sonarrKey := strings.Repeat("N", apiKeyMinLen)
+	unpack.Webserver.Roles = map[string]Role{
+		"stats":  {Permissions: []string{PermReadSystemStats}},
+		"sonarr": {Permissions: []string{PermReadConfig(SectionSonarr)}},
+	}
+	unpack.Webserver.APIKeys = append(unpack.Webserver.APIKeys,
+		APIKey{Name: "stats", Key: statsKey, Roles: []string{"stats"}},
+		APIKey{Name: "sonarr", Key: sonarrKey, Roles: []string{"sonarr"}},
+	)
+
+	stats := getEnvMap(t, unpack, statsKey)
+	if len(stats) != 0 {
+		t.Fatalf("stats key saw env %v", stats)
+	}
+
+	sonarr := getEnvMap(t, unpack, sonarrKey)
+	if sonarr["SONARR_0_URL"] != "http://127.0.0.1:8989" || sonarr["SONARR_0_API_KEY"] != "" {
+		t.Fatalf("sonarr env %v", sonarr)
+	}
+
+	if _, ok := sonarr["WEBHOOK_0_URL"]; ok {
+		t.Fatalf("sonarr reader saw webhook env %v", sonarr)
+	}
+
+	if _, ok := sonarr["DEBUG"]; ok {
+		t.Fatalf("sonarr reader saw general env %v", sonarr)
+	}
+
+	if _, ok := sonarr["PASSWORD_0"]; ok {
+		t.Fatalf("sonarr reader saw password env %v", sonarr)
+	}
+
+	assertGeneralPasswordEnv(t, unpack)
+}
+
+func assertGeneralPasswordEnv(t *testing.T, unpack *Unpackerr) {
+	t.Helper()
+
+	generalKey := strings.Repeat("G", apiKeyMinLen)
+	unpack.Webserver.Roles["general"] = Role{Permissions: []string{PermReadConfig(SectionGeneral)}}
+	unpack.Webserver.APIKeys = append(unpack.Webserver.APIKeys, APIKey{
+		Name:  "general",
+		Key:   generalKey,
+		Roles: []string{"general"},
+	})
+
+	general := getEnvMap(t, unpack, generalKey)
+	if general["DEBUG"] != "true" {
+		t.Fatalf("general env %v", general)
+	}
+
+	if val, ok := general["PASSWORD_0"]; !ok || val != "" {
+		t.Fatalf("general reader lost indexed password env %v", general)
+	}
+
+	admin := getEnvMap(t, unpack, unpack.Webserver.adminAPIKey())
+	if admin["WEBHOOK_0_URL"] != "https://hooks.example/secret" || admin["UNMATCHED_THING"] != "nope" {
 		t.Fatalf("admin env %v", admin)
 	}
 
-	readKey := strings.Repeat("H", apiKeyMinLen)
-	unpack.Webserver.Roles = map[string]Role{
-		"envread": {Permissions: []string{PermReadConfig(SectionGeneral)}},
+	if admin["PASSWORD_0"] != "archive-secret" {
+		t.Fatalf("admin password env %v", admin)
 	}
-	unpack.Webserver.APIKeys = append(unpack.Webserver.APIKeys, APIKey{
-		Name:  "envread",
-		Key:   readKey,
-		Roles: []string{"envread"},
-	})
+}
 
-	readRec := doAuth(t, unpack, http.MethodGet, "/api/config/env", "", func(req *http.Request) {
-		req.Header.Set(headerAPIKey, readKey)
+func getEnvMap(t *testing.T, unpack *Unpackerr, key string) map[string]string {
+	t.Helper()
+
+	rec := doAuth(t, unpack, http.MethodGet, "/api/config/env", "", func(req *http.Request) {
+		req.Header.Set(headerAPIKey, key)
 	})
-	if readRec.Code != http.StatusOK {
-		t.Fatalf("env read %d %s", readRec.Code, readRec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("env %d %s", rec.Code, rec.Body.String())
 	}
 
-	var limited map[string]string
-	if err := json.Unmarshal(readRec.Body.Bytes(), &limited); err != nil {
+	var out map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
 
-	if limited["WEBHOOK_discord_HEADERS_Authorization"] != "" ||
-		limited["WEBHOOK_discord_HEADERS_CF-Access-Client-Secret"] != "" ||
-		limited["WEBHOOK_discord_HEADERS_X-Api-Key"] != "" {
-		t.Fatalf("limited env leaked header secrets %v", limited)
+	return out
+}
+
+func TestEnvOwnersUseConfigFields(t *testing.T) {
+	t.Parallel()
+
+	owners := envOwners(map[string]string{
+		"DEBUG":                 "true",
+		"PASSWORD_0":            "one",
+		"PASSWORD":              "one",
+		"SONARR_0_URL":          "http://127.0.0.1:8989",
+		"SONARR_0_PATHS":        "/downloads",
+		"WEBSERVER_LISTEN_ADDR": "127.0.0.1:5656",
+		"WEBHOOK_0_IGNORE_SSL":  "false",
+		"UNMATCHED_THING":       "nope",
+	})
+
+	if owners["DEBUG"] != SectionGeneral || owners["PASSWORD_0"] != SectionGeneral ||
+		owners["PASSWORD"] != SectionGeneral {
+		t.Fatalf("general owners %v", owners)
 	}
 
-	if limited["WEBHOOK_discord_HEADERS_Title"] != "Unpackerr" ||
-		limited["WEBHOOK_discord_HEADERS_CF-Access-Client-Id"] != "id" {
-		t.Fatalf("limited env hid non-secrets %v", limited)
+	if owners["SONARR_0_URL"] != SectionSonarr || owners["SONARR_0_PATHS"] != SectionSonarr {
+		t.Fatalf("sonarr owners %v", owners)
+	}
+
+	if owners["WEBSERVER_LISTEN_ADDR"] != SectionWebserver {
+		t.Fatalf("webserver owners %v", owners)
+	}
+
+	if owners["WEBHOOK_0_IGNORE_SSL"] != SectionWebhooks {
+		t.Fatalf("webhook owners %v", owners)
+	}
+
+	if _, ok := owners["UNMATCHED_THING"]; ok {
+		t.Fatalf("unknown key mapped: %v", owners)
+	}
+}
+
+func TestEnvOwnersSurviveMissingLiveInstance(t *testing.T) {
+	t.Parallel()
+
+	unpack := testAuthUnpackerr(t)
+	unpack.envUsed = map[string]string{
+		"SONARR_0_URL":         "http://127.0.0.1:8989",
+		"WEBHOOK_0_IGNORE_SSL": "false",
+	}
+	unpack.Sonarr = nil
+	unpack.Webhook = nil
+
+	key := strings.Repeat("N", apiKeyMinLen)
+	unpack.Webserver.Roles = map[string]Role{
+		"reader": {Permissions: []string{
+			PermReadConfig(SectionSonarr),
+			PermReadConfig(SectionWebhooks),
+		}},
+	}
+	unpack.Webserver.APIKeys = append(unpack.Webserver.APIKeys, APIKey{
+		Name: "reader", Key: key, Roles: []string{"reader"},
+	})
+
+	got := getEnvMap(t, unpack, key)
+	if got["SONARR_0_URL"] != "http://127.0.0.1:8989" || got["WEBHOOK_0_IGNORE_SSL"] != "false" {
+		t.Fatalf("section reader lost startup env %v", got)
 	}
 }

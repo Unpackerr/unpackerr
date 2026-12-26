@@ -146,10 +146,11 @@ func (u *Unpackerr) systemExportHandler(response http.ResponseWriter, request *h
 
 func (u *Unpackerr) configEnvHandler(response http.ResponseWriter, request *http.Request) {
 	info, _ := request.Context().Value(authCtxKey).(authInfo)
-	writeJSON(response, http.StatusOK, u.envPairsPublic(info))
+
+	writeJSON(response, http.StatusOK, u.envPairsPublic(info, envOwners(u.envUsed)))
 }
 
-func (u *Unpackerr) envPairsPublic(info authInfo) map[string]string {
+func (u *Unpackerr) envPairsPublic(info authInfo, owners map[string]ConfigSection) map[string]string {
 	used := u.envUsed
 	if used == nil {
 		return map[string]string{}
@@ -159,6 +160,13 @@ func (u *Unpackerr) envPairsPublic(info authInfo) map[string]string {
 	star := info.allows(PermAll)
 
 	for key, val := range used {
+		if !star {
+			section, ok := owners[key]
+			if !ok || !info.allows(PermReadConfig(section)) {
+				continue
+			}
+		}
+
 		// Login secret stays blank even for *. Other secrets are visible to *.
 		if envAlwaysRedact(key) || (!star && envValueSecret(key)) {
 			out[key] = ""

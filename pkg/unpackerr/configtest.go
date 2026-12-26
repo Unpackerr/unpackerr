@@ -88,18 +88,33 @@ func (u *Unpackerr) configTestHandler(response http.ResponseWriter, request *htt
 		return
 	}
 
+	info, _ := request.Context().Value(authCtxKey).(authInfo)
+	postedOnly := false
+
+	if !info.allows(PermAll) {
+		var guardErr error
+
+		postedOnly, guardErr = u.guardConfigTest(section, body)
+		if guardErr != nil {
+			writeJSON(response, http.StatusForbidden, map[string]string{"error": guardErr.Error()})
+			return
+		}
+	}
+
 	switch section {
 	case SectionSonarr, SectionRadarr, SectionLidarr, SectionReadarr:
-		u.testStarrSection(response, section, body)
+		u.testStarrSection(response, section, body, postedOnly)
 	case SectionWebhooks, SectionCmdhooks:
-		u.testHookSection(request.Context(), response, section, body)
+		u.testHookSection(request.Context(), response, section, body, postedOnly)
 	default:
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": errSectionNotTestable.Error()})
 	}
 }
 
-func (u *Unpackerr) testStarrSection(response http.ResponseWriter, section ConfigSection, body configTestRequest) {
-	app, cfg, err := u.starrTestConfig(section, body)
+func (u *Unpackerr) testStarrSection(
+	response http.ResponseWriter, section ConfigSection, body configTestRequest, postedOnly bool,
+) {
+	app, cfg, err := u.starrTestConfig(section, body, postedOnly)
 	if err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -119,7 +134,9 @@ func (u *Unpackerr) testStarrSection(response http.ResponseWriter, section Confi
 	writeJSON(response, http.StatusOK, result)
 }
 
-func (u *Unpackerr) starrTestConfig(section ConfigSection, body configTestRequest) (starr.App, StarrConfig, error) {
+func (u *Unpackerr) starrTestConfig(
+	section ConfigSection, body configTestRequest, postedOnly bool,
+) (starr.App, StarrConfig, error) {
 	app, ok := sectionStarrApp(section)
 	if !ok {
 		return "", StarrConfig{}, errSectionNotTestable
@@ -140,6 +157,15 @@ func (u *Unpackerr) starrTestConfig(section ConfigSection, body configTestReques
 		Client:   starr.Client(timeout, body.ValidSSL),
 		ValidSSL: body.ValidSSL,
 		Timeout:  cnfg.Duration{Duration: timeout},
+	}
+
+	if postedOnly {
+		cfg.URL = strings.TrimSpace(body.URL)
+		cfg.APIKey = strings.TrimSpace(body.APIKey)
+		cfg.HTTPUser = ""
+		cfg.HTTPPass = ""
+		cfg.Username = ""
+		cfg.Password = ""
 	}
 
 	if err := expandFilepaths(&cfg); err != nil {
@@ -260,9 +286,9 @@ func runStarrProbe[T any, P starrApp[T]](cfg StarrConfig) (starrTestResult, erro
 }
 
 func (u *Unpackerr) testHookSection(
-	ctx context.Context, response http.ResponseWriter, section ConfigSection, body configTestRequest,
+	ctx context.Context, response http.ResponseWriter, section ConfigSection, body configTestRequest, postedOnly bool,
 ) {
-	hook, event, app, err := u.hookTestConfig(section, body)
+	hook, event, app, err := u.hookTestConfig(section, body, postedOnly)
 	if err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -296,15 +322,19 @@ func (u *Unpackerr) testHookSection(
 }
 
 func (u *Unpackerr) hookTestConfig(
-	section ConfigSection, body configTestRequest,
+	section ConfigSection, body configTestRequest, postedOnly bool,
 ) (*hooks.Config, extract.Status, starr.App, error) {
 	hook, global := u.liveHookClone(section, strings.TrimSpace(body.Slug))
-	if hook == nil {
+	if postedOnly || hook == nil {
 		hook = &hooks.Config{}
+		global = 0
 	}
 
 	overlayHook(hook, body)
-	u.overlayEnvHookHeaders(section, strings.TrimSpace(body.Slug), hook)
+
+	if !postedOnly {
+		u.overlayEnvHookHeaders(section, strings.TrimSpace(body.Slug), hook)
+	}
 
 	if err := expandFilepaths(hook); err != nil {
 		return nil, 0, "", err

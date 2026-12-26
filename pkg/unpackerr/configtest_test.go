@@ -478,7 +478,7 @@ func TestHookTestConfigReoverlaysEnvHeaders(t *testing.T) {
 			"X-Static": "posted",
 			"Title":    "Unpackerr",
 		},
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +498,7 @@ func TestHookTestConfigRewritesNotifiarrURL(t *testing.T) {
 
 	hook, _, _, err := unpack.hookTestConfig(SectionWebhooks, configTestRequest{
 		URL: "https://notifiarr.com/api/v1/notification/unpackerr/" + key,
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +528,7 @@ func TestHookTestConfigExpandsNotifiarrFilepath(t *testing.T) {
 
 	hook, _, _, err := unpack.hookTestConfig(SectionWebhooks, configTestRequest{
 		URL: filePrefix + urlFile,
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

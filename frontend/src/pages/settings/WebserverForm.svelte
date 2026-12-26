@@ -20,11 +20,10 @@
   import PageIntro from '../../components/PageIntro.svelte'
   import { _ } from '../../lib/i18n/Translate.svelte'
   import { loadSection, loadSectionLive, saveSection } from '../../lib/config'
-  import { has, profile, restore } from '../../lib/auth.svelte'
+  import { isAdmin, profile, restore } from '../../lib/auth.svelte'
   import {
     ALL_PERMISSIONS,
     RoleAdmin,
-    configPerm,
     newApiKey,
   } from '../../lib/perms'
   import { roleNameDuplicateError, roleNameError } from '../../lib/validate'
@@ -67,7 +66,7 @@
   let currentPass = $state('')
   let newPass = $state('')
 
-  const canWrite = has(configPerm('webserver', 'write'))
+  const canWrite = isAdmin()
   const authEnv = $derived(envHas('WEBSERVER_UI_PASSWORD'))
   const upstreamAllowed = $derived(!!profile.info?.upstreamAllowed)
   const filepathPass = $derived(!!orig?.uiPassword?.startsWith('filepath:'))
@@ -760,7 +759,11 @@
                           <FormCheck
                             id={`role-${i}-${perm}`}
                             class="font-monospace small"
-                            label={perm}
+                            label={perm === 'config:webserver:write'
+                              ? `${perm} (${$_('phrases.AdminOnly')})`
+                              : perm === 'config:cmdhooks:write'
+                                ? `${perm} (${$_('phrases.RunsCommands')})`
+                                : perm}
                             checked={role.permissions.includes(perm)}
                             disabled={!canWrite || rolesEnv}
                             on:change={(e) =>

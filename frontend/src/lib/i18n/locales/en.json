@@ -83,6 +83,8 @@
     "LoadingApi": "Loading API explorer…",
     "AdminAll": "admin (all)",
     "AdminBuiltin": "The built-in admin role grants everything and cannot be edited.",
+    "AdminOnly": "admin only",
+    "RunsCommands": "runs commands",
     "NoPermissionsSelected": "None selected",
     "UiPasswordHelp": "The browser hashes the new password the same way as login and sends only the digest. The current password is required to change authentication while local password auth is on.",
     "UiPasswordEmpty": "(empty — set via environment)",

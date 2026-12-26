@@ -10,8 +10,9 @@ import (
 )
 
 var (
-	errConfigGuard = errors.New("forbidden")
-	errFolderPath  = errors.New("folder path is invalid")
+	errConfigGuard      = errors.New("forbidden")
+	errFolderPath       = errors.New("folder path is invalid")
+	errFileBackedConfig = errors.New("invalid file-backed config")
 )
 
 // guardConfigPut rejects a non-admin write that adds a file reference or
@@ -49,15 +50,19 @@ func (u *Unpackerr) guardConfigTest(section ConfigSection, raw json.RawMessage, 
 
 	u.configMu.RLock()
 	stored := u.fileInstanceLocked(section, slug)
-	storedURL := fileInstanceURL(stored)
-	liveURL := u.liveInstanceURLLocked(section, slug)
+	liveDest := u.liveInstanceDestLocked(section, slug)
 	u.configMu.RUnlock()
 
 	if err := checkTestFileRefs(slug, stored, body); err != nil {
 		return false, err
 	}
 
-	if probeDestinationChanged(body.URL, storedURL, liveURL) {
+	changed, err := destinationsDiffer(postedTestDest(section, body), liveDest)
+	if err != nil {
+		return false, fmt.Errorf("%w: file reference could not be read", errConfigGuard)
+	}
+
+	if changed {
 		if err := rejectPostedFileRefs(body); err != nil {
 			return false, err
 		}
@@ -68,27 +73,49 @@ func (u *Unpackerr) guardConfigTest(section ConfigSection, raw json.RawMessage, 
 	return false, nil
 }
 
-// probeDestinationChanged reports whether a test URL leaves the live probe
-// destination. The file URL still counts as unchanged so a filepath: round-trip
-// can expand, unless an environment override moved the live URL.
-func probeDestinationChanged(posted, fileURL, liveURL string) bool {
+// destinationsDiffer reports whether a posted test destination resolves to a
+// different place than the live instance. An empty posted value keeps live.
+func destinationsDiffer(posted, live string) (bool, error) {
 	posted = strings.TrimSpace(posted)
 	if posted == "" {
-		return false
+		return false, nil
 	}
 
-	fileURL = strings.TrimSpace(fileURL)
-	liveURL = strings.TrimSpace(liveURL)
-
-	if liveURL != "" && posted == liveURL {
-		return false
+	resolvedPosted, err := resolveFileRef(posted)
+	if err != nil {
+		return false, err
 	}
 
-	if fileURL != "" && posted == fileURL {
-		return liveURL != "" && liveURL != fileURL && !strings.HasPrefix(fileURL, filePrefix)
+	resolvedLive, err := resolveFileRef(live)
+	if err != nil {
+		return false, err
 	}
 
-	return true
+	return resolvedPosted != resolvedLive, nil
+}
+
+func postedTestDest(section ConfigSection, body configTestRequest) string {
+	if section == SectionCmdhooks {
+		return strings.TrimSpace(body.Command)
+	}
+
+	return strings.TrimSpace(body.URL)
+}
+
+func resolveFileRef(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, filePrefix) {
+		return value, nil
+	}
+
+	holder := struct {
+		Value string
+	}{Value: value}
+	if err := expandFilepaths(&holder); err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(holder.Value), nil
 }
 
 func (u *Unpackerr) fileSectionValueLocked(section ConfigSection) any {
@@ -107,12 +134,17 @@ func (u *Unpackerr) fileInstanceLocked(section ConfigSection, slug string) any {
 	return sectionInstance(u.fileConfig, section, slug)
 }
 
-func (u *Unpackerr) liveInstanceURLLocked(section ConfigSection, slug string) string {
+func (u *Unpackerr) liveInstanceDestLocked(section ConfigSection, slug string) string {
 	if slug == "" {
 		return ""
 	}
 
-	return fileInstanceURL(sectionInstance(u.Config, section, slug))
+	inst := sectionInstance(u.Config, section, slug)
+	if section == SectionCmdhooks {
+		return strings.TrimSpace(storedFieldString(inst, "command"))
+	}
+
+	return fileInstanceURL(inst)
 }
 
 func sectionInstance(cfg *Config, section ConfigSection, slug string) any {
@@ -556,6 +588,14 @@ func folderPutError(files InstanceMap[FolderConfig], err error) error {
 	}
 
 	return err
+}
+
+func putErrorIfFileRefs(files any, err error) error {
+	if err == nil || !typedContainsFileRef(files) {
+		return err
+	}
+
+	return errFileBackedConfig
 }
 
 func rejectDuplicateJSONKeys(raw json.RawMessage) error {

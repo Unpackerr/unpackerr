@@ -302,7 +302,7 @@ func (u *Unpackerr) putGeneral(raw json.RawMessage) (bool, error) {
 
 	expanded, err := expandPasswords(preview.Passwords)
 	if err != nil {
-		return false, err
+		return false, putErrorIfFileRefs(next.Passwords, err)
 	}
 
 	// Compare the live-shaped result (PUT body + UN_* + clamp) to the running
@@ -630,7 +630,7 @@ func putStarrList[T any, P starrApp[T]](
 
 	liveList := *field(preview)
 	if err := expandFilepaths(&liveList); err != nil {
-		return err
+		return putErrorIfFileRefs(fileList, err)
 	}
 
 	for key, item := range liveList {
@@ -653,11 +653,11 @@ func putStarrList[T any, P starrApp[T]](
 				continue
 			}
 
-			return fmt.Errorf("%s instance %q: %w", app, key, err)
+			return putErrorIfFileRefs(fileList[key], fmt.Errorf("%s instance %q: %w", app, key, err))
 		}
 
 		if err := validateStarrSettings(server); err != nil {
-			return fmt.Errorf("%s instance %q: %w", app, key, err)
+			return putErrorIfFileRefs(fileList[key], fmt.Errorf("%s instance %q: %w", app, key, err))
 		}
 
 		server.connect()
@@ -758,7 +758,7 @@ func (u *Unpackerr) putFolders(raw json.RawMessage) (bool, error) {
 	refs := cloneFolderMap(preview.Folders)
 
 	if err := expandFilepaths(&preview.Folders); err != nil {
-		return false, err
+		return false, folderPutError(refs, err)
 	}
 
 	dropInvalidEnvOverlay(next.Folder, preview.Folders, validateFolderList)
@@ -805,13 +805,13 @@ func (u *Unpackerr) putHooks(
 
 	liveList := *field(preview)
 	if err := expandFilepaths(&liveList); err != nil {
-		return err
+		return putErrorIfFileRefs(fileList, err)
 	}
 
 	dropInvalidEnvOverlay(list, liveList, validate)
 
 	if err := validate(liveList); err != nil {
-		return err
+		return putErrorIfFileRefs(fileList, err)
 	}
 
 	return u.commitConfig(func(cfg *Config) {

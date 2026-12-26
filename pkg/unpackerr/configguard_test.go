@@ -274,7 +274,7 @@ func TestGuardFileRefTable(t *testing.T) {
 	t.Parallel()
 
 	stored := InstanceMap[SonarrConfig]{
-		"tv": {StarrConfig: StarrConfig{URL: "http://sonarr", APIKey: "filepath:/secret"}},
+		"tv": {StarrConfig: StarrConfig{Config: starr.Config{URL: "http://sonarr", APIKey: "filepath:/secret"}}},
 	}
 
 	next, err := decodeInstances[SonarrConfig](json.RawMessage(
@@ -410,7 +410,7 @@ func TestRoleCannotBorrowFilepathAcrossSlugCase(t *testing.T) {
 	unpack := testAuthUnpackerr(t)
 	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
 	unpack.Sonarr = InstanceMap[SonarrConfig]{
-		"tv": {StarrConfig: StarrConfig{URL: "http://127.0.0.1:8989", APIKey: filePrefix + secret}},
+		"tv": {StarrConfig: StarrConfig{Config: starr.Config{URL: "http://127.0.0.1:8989", APIKey: filePrefix + secret}}},
 	}
 	unpack.snapshotFileConfig()
 	key := roleKey(t, unpack, "sonarrwriter", PermWriteConfig(SectionSonarr))
@@ -472,26 +472,35 @@ func TestFilepathMaxBytesErrorHidesFileContents(t *testing.T) {
 	}
 }
 
-func TestProbeDestinationChanged(t *testing.T) {
+func TestDestinationsDiffer(t *testing.T) {
 	t.Parallel()
 
+	urlFile := filepath.Join(t.TempDir(), "url.txt")
+	if err := os.WriteFile(urlFile, []byte("http://file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	cases := []struct {
-		posted, fileURL, liveURL string
-		changed                  bool
+		posted, live string
+		changed      bool
 	}{
-		{posted: "", fileURL: "http://file", liveURL: "http://live", changed: false},
-		{posted: "http://live", fileURL: "http://file", liveURL: "http://live", changed: false},
-		{posted: "filepath:/url", fileURL: "filepath:/url", liveURL: "http://live", changed: false},
-		{posted: "http://file", fileURL: "http://file", liveURL: "http://live", changed: true},
-		{posted: "http://other", fileURL: "", liveURL: "http://live", changed: true},
-		{posted: "http://other", fileURL: "http://file", liveURL: "http://file", changed: true},
+		{posted: "", live: "http://live", changed: false},
+		{posted: "http://live", live: "http://live", changed: false},
+		{posted: filePrefix + urlFile, live: "http://file", changed: false},
+		{posted: filePrefix + urlFile, live: "http://live", changed: true},
+		{posted: "http://file", live: "http://live", changed: true},
+		{posted: "http://other", live: "http://file", changed: true},
 	}
 
 	for _, testCase := range cases {
-		got := probeDestinationChanged(testCase.posted, testCase.fileURL, testCase.liveURL)
+		got, err := destinationsDiffer(testCase.posted, testCase.live)
+		if err != nil {
+			t.Fatalf("posted %q live %q: %v", testCase.posted, testCase.live, err)
+		}
+
 		if got != testCase.changed {
-			t.Fatalf("posted %q file %q live %q: got %v want %v",
-				testCase.posted, testCase.fileURL, testCase.liveURL, got, testCase.changed)
+			t.Fatalf("posted %q live %q: got %v want %v",
+				testCase.posted, testCase.live, got, testCase.changed)
 		}
 	}
 }
@@ -658,5 +667,107 @@ func TestRoleCanUseTemplatePathMapKeys(t *testing.T) {
 		withRole(hooksKey))
 	if hooks.Code != http.StatusOK {
 		t.Fatalf("customIDs templatePath put %d %s", hooks.Code, hooks.Body.String())
+	}
+}
+
+func TestStarrPutErrorHidesExpandedFileValues(t *testing.T) {
+	t.Parallel()
+
+	expandedURL := "http://expanded-starr-url.example"
+
+	urlFile := filepath.Join(t.TempDir(), "url.txt")
+	if err := os.WriteFile(urlFile, []byte(expandedURL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	expandedName := "expanded-starr-name"
+
+	nameFile := filepath.Join(t.TempDir(), "name.txt")
+	if err := os.WriteFile(nameFile, []byte(expandedName), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	unpack := testAuthUnpackerr(t)
+	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
+	unpack.Sonarr = InstanceMap[SonarrConfig]{
+		"tv": {StarrConfig: StarrConfig{
+			Config:   starr.Config{URL: filePrefix + urlFile, APIKey: strings.Repeat("k", apiKeyMinLength)},
+			Name:     filePrefix + nameFile,
+			MaxBytes: "10GB",
+		}},
+	}
+	unpack.snapshotFileConfig()
+
+	badMax := doAuth(t, unpack, http.MethodPut, "/api/config/sonarr",
+		mustJSON(t, map[string]any{"tv": map[string]string{
+			"url": filePrefix + urlFile, "apiKey": strings.Repeat("k", apiKeyMinLength),
+			"name": filePrefix + nameFile, "maxBytes": "nope",
+		}}),
+		putKey(unpack))
+	if badMax.Code != http.StatusBadRequest {
+		t.Fatalf("maxBytes put %d %s", badMax.Code, badMax.Body.String())
+	}
+
+	if strings.Contains(badMax.Body.String(), expandedURL) || strings.Contains(badMax.Body.String(), expandedName) {
+		t.Fatalf("maxBytes error echoed expanded file: %s", badMax.Body.String())
+	}
+
+	shortKey := doAuth(t, unpack, http.MethodPut, "/api/config/sonarr",
+		mustJSON(t, map[string]any{"tv": map[string]string{
+			"url": "http://127.0.0.1:8989", "apiKey": "short", "name": filePrefix + nameFile,
+		}}),
+		putKey(unpack))
+	if shortKey.Code != http.StatusBadRequest {
+		t.Fatalf("short key put %d %s", shortKey.Code, shortKey.Body.String())
+	}
+
+	if strings.Contains(shortKey.Body.String(), expandedName) {
+		t.Fatalf("short key error echoed expanded name: %s", shortKey.Body.String())
+	}
+}
+
+func TestFilepathURLOverrideDoesNotSendLiveSecret(t *testing.T) {
+	t.Parallel()
+
+	var fileHits, liveHits int
+
+	fileDest := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("X-Api-Key") != "" {
+			fileHits++
+		}
+	}))
+	t.Cleanup(fileDest.Close)
+
+	liveDest := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("X-Api-Key") != "" {
+			liveHits++
+		}
+	}))
+	t.Cleanup(liveDest.Close)
+
+	urlFile := filepath.Join(t.TempDir(), "url.txt")
+	if err := os.WriteFile(urlFile, []byte(fileDest.URL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	unpack := testAuthUnpackerr(t)
+	unpack.ConfigFile = filepath.Join(t.TempDir(), "unpackerr.conf")
+	storedKey := strings.Repeat("k", apiKeyMinLength)
+	unpack.Sonarr = InstanceMap[SonarrConfig]{
+		"tv": {StarrConfig: StarrConfig{Config: starr.Config{URL: filePrefix + urlFile, APIKey: storedKey}}},
+	}
+	unpack.snapshotFileConfig()
+	unpack.Sonarr["tv"].URL = liveDest.URL
+
+	key := roleKey(t, unpack, "sonarrwriter", PermWriteConfig(SectionSonarr))
+
+	test := doAuth(t, unpack, http.MethodPost, "/api/config/sonarr/test",
+		mustJSON(t, map[string]string{"slug": "tv", "url": filePrefix + urlFile}), withRole(key))
+	if test.Code != http.StatusForbidden {
+		t.Fatalf("filepath override test %d %s", test.Code, test.Body.String())
+	}
+
+	if fileHits != 0 || liveHits != 0 {
+		t.Fatalf("live secret sent: file %d live %d", fileHits, liveHits)
 	}
 }

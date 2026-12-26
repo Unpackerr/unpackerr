@@ -2,6 +2,7 @@ package unpackerr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -89,6 +90,42 @@ func (u *Unpackerr) configTestHandler(response http.ResponseWriter, request *htt
 	}
 
 	info, _ := request.Context().Value(authCtxKey).(authInfo)
+
+	var prepared preparedConfigTest
+
+	err = u.onMainLoop(request.Context(), func() error {
+		var prepErr error
+
+		prepared, prepErr = u.prepareConfigTest(info, section, raw, body)
+
+		return prepErr
+	})
+	if err != nil {
+		writeConfigTestPrepError(response, err)
+		return
+	}
+
+	switch section {
+	case SectionSonarr, SectionRadarr, SectionLidarr, SectionReadarr:
+		u.testStarrSection(response, prepared.starrApp, prepared.starrCfg)
+	case SectionWebhooks, SectionCmdhooks:
+		u.testHookSection(request.Context(), response, section, prepared)
+	default:
+		writeJSON(response, http.StatusBadRequest, map[string]string{"error": errSectionNotTestable.Error()})
+	}
+}
+
+type preparedConfigTest struct {
+	starrApp starr.App
+	starrCfg StarrConfig
+	hook     *hooks.Config
+	event    extract.Status
+	hookApp  starr.App
+}
+
+func (u *Unpackerr) prepareConfigTest(
+	info authInfo, section ConfigSection, raw json.RawMessage, body configTestRequest,
+) (preparedConfigTest, error) {
 	postedOnly := false
 
 	if !info.allows(PermAll) {
@@ -96,30 +133,34 @@ func (u *Unpackerr) configTestHandler(response http.ResponseWriter, request *htt
 
 		postedOnly, guardErr = u.guardConfigTest(section, raw, body)
 		if guardErr != nil {
-			writeJSON(response, http.StatusForbidden, map[string]string{"error": guardErr.Error()})
-			return
+			return preparedConfigTest{}, guardErr
 		}
 	}
 
 	switch section {
 	case SectionSonarr, SectionRadarr, SectionLidarr, SectionReadarr:
-		u.testStarrSection(response, section, body, postedOnly)
+		app, cfg, err := u.starrTestConfig(section, body, postedOnly)
+		return preparedConfigTest{starrApp: app, starrCfg: cfg}, err
 	case SectionWebhooks, SectionCmdhooks:
-		u.testHookSection(request.Context(), response, section, body, postedOnly)
+		hook, event, app, err := u.hookTestConfig(section, body, postedOnly)
+		return preparedConfigTest{hook: hook, event: event, hookApp: app}, err
 	default:
-		writeJSON(response, http.StatusBadRequest, map[string]string{"error": errSectionNotTestable.Error()})
+		return preparedConfigTest{}, errSectionNotTestable
 	}
 }
 
-func (u *Unpackerr) testStarrSection(
-	response http.ResponseWriter, section ConfigSection, body configTestRequest, postedOnly bool,
-) {
-	app, cfg, err := u.starrTestConfig(section, body, postedOnly)
-	if err != nil {
+func writeConfigTestPrepError(response http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errConfigGuard):
+		writeJSON(response, http.StatusForbidden, map[string]string{"error": err.Error()})
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		writeJSON(response, http.StatusGatewayTimeout, map[string]string{"error": err.Error()})
+	default:
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
 	}
+}
 
+func (u *Unpackerr) testStarrSection(response http.ResponseWriter, app starr.App, cfg StarrConfig) {
 	started := time.Now()
 	result, err := probeStarrQueue(app, cfg)
 	result.Elapsed = sinceTest(started)
@@ -288,13 +329,9 @@ func runStarrProbe[T any, P starrApp[T]](cfg StarrConfig) (starrTestResult, erro
 }
 
 func (u *Unpackerr) testHookSection(
-	ctx context.Context, response http.ResponseWriter, section ConfigSection, body configTestRequest, postedOnly bool,
+	ctx context.Context, response http.ResponseWriter, section ConfigSection, prepared preparedConfigTest,
 ) {
-	hook, event, app, err := u.hookTestConfig(section, body, postedOnly)
-	if err != nil {
-		writeJSON(response, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
+	hook, event, app := prepared.hook, prepared.event, prepared.hookApp
 
 	payload := hooks.SamplePayload()
 	if err := hooks.PrepareSample(payload, event); err != nil {

@@ -1,6 +1,7 @@
 package unpackerr
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -137,5 +138,28 @@ func TestCrossOriginGuardLoginAndGET(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cross-site GET: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCrossOriginGuardLogsRejection(t *testing.T) {
+	t.Parallel()
+
+	unpack, _ := noauthHandler(t)
+
+	var logged bytes.Buffer
+
+	unpack.HTTP.SetOutput(&logged)
+	handler := unpack.webHandler()
+
+	rec := postLogin(t, handler, func(req *http.Request) {
+		req.Header.Set("Origin", "http://evil.example")
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+	})
+	if !crossOriginRejected(rec) {
+		t.Fatalf("cross-site POST: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if !strings.Contains(logged.String(), " 403 ") {
+		t.Fatalf("access log missing 403: %q", logged.String())
 	}
 }

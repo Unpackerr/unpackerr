@@ -175,13 +175,15 @@ func (w *WebServer) handlePut(route string, handler http.HandlerFunc) {
 func (u *Unpackerr) webHandler() http.Handler {
 	apache, _ := apachelog.New(`%{X-Forwarded-For}i %l - %t "%r" %>s %b "%{Referer}i" "%{User-agent}i"`)
 
+	// The guard sits inside the access log so a rejected write is still logged.
 	// Make a multiplexer because websockets can't use apache log.
 	// Login deadline must wrap apachelog: its ResponseWriter does not Unwrap.
 	smx := http.NewServeMux()
 	smx.Handle(path.Join(u.Webserver.URLBase, "ws"), u.fixForwardedFor(u.Webserver.router))
-	smx.Handle("/", u.fixForwardedFor(u.withLoginReadDeadline(apache.Wrap(u.Webserver.router, u.HTTP.Writer()))))
+	smx.Handle("/", u.fixForwardedFor(u.withLoginReadDeadline(
+		apache.Wrap(u.withCrossOriginGuard(u.Webserver.router), u.HTTP.Writer()))))
 
-	return u.withCrossOriginGuard(smx)
+	return smx
 }
 
 func (u *Unpackerr) webRoutes() {

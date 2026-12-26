@@ -158,11 +158,13 @@ passwords = []
 ## In the future it may control auth proxy trust. Must be a list of strings.
 ## example: upstreams = [ "127.0.0.1/32", "10.1.2.0/24" ]
  upstreams = []
-## Empty keeps the library same-origin check (the embedded UI). Add hosts
-## when a browser on another origin should open GET /ws, for example
-## localhost:5173 or https://ui.example.com. Patterns use path.Match;
-## a URI scheme is matched as scheme://host. Do not set * unless you
-## intend to allow every origin.
+## Empty keeps the same-origin check (the embedded UI). Add hosts
+## when a browser on another origin should open GET /ws or send
+## writes such as login and config saves, for example localhost:5173
+## or https://ui.example.com. Patterns use path.Match; a URI scheme
+## is matched as scheme://host. A matching origin may change state.
+## Do not set * unless you intend to allow every origin, including
+## those writes.
 ## example: ws_origins = [ "localhost:5173" ]
  ws_origins = []
 ## Nested [[webserver.api_keys]] tables, not an inline array. Each key is 60–150 ASCII
@@ -594,4 +596,4 @@ passwords = []
 ## You can adjust how long to wait for the command to run.
 # timeout = "10s"
 
-## => Content Auto Generated, 24 NOV 2026 05:57 UTC
+## => Content Auto Generated, 26 DEC 2026 20:43 UTC

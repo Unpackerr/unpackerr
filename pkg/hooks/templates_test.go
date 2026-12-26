@@ -90,12 +90,19 @@ func TestBuiltinTemplatesEncodeApp(t *testing.T) {
 					t.Fatalf("ntfy missing app:\n%s", body)
 				}
 			case "telegram":
-				if strings.Contains(body, app) {
+				var parsed struct {
+					Text string `json:"text"`
+				}
+				if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+					t.Fatalf("telegram json: %v\n%s", err, body)
+				}
+
+				if strings.Contains(parsed.Text, app) {
 					t.Fatalf("telegram HTML left %q unescaped", app)
 				}
 
-				if !strings.Contains(body, "Sports &amp; News+") {
-					t.Fatalf("telegram missing html-escaped app:\n%s", body)
+				if !strings.Contains(parsed.Text, "Sports &amp; News+") {
+					t.Fatalf("telegram missing html-escaped app:\n%s", parsed.Text)
 				}
 			default:
 				assertJSONApp(t, name, body, app)
@@ -576,12 +583,34 @@ func assertHostileTemplate(t *testing.T, name string, payload *Payload) {
 			t.Fatalf("pushover fields %v", values)
 		}
 
+		assertEscapedHostile(t, name, values.Get("message"), payload)
+
 		return
 	}
 
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
 		t.Fatalf("%s invalid json: %v\n%s", name, err, body)
+	}
+
+	if name == "telegram" {
+		text, _ := parsed["text"].(string)
+		assertEscapedHostile(t, name, text, payload)
+	}
+}
+
+func assertEscapedHostile(t *testing.T, name, text string, payload *Payload) {
+	t.Helper()
+
+	title, _ := payload.IDs["title"].(string)
+	for _, raw := range []string{payload.Path, payload.Data.Error, title} {
+		if strings.Contains(text, raw) {
+			t.Fatalf("%s left hostile value unescaped: %q", name, text)
+		}
+	}
+
+	if !strings.Contains(text, "&lt;/b&gt;") || !strings.Contains(text, "&amp;") {
+		t.Fatalf("%s missing html-escaped hostile values: %q", name, text)
 	}
 }
 

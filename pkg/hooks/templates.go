@@ -105,7 +105,7 @@ const WebhookTemplateTelegram = `{
   "text": "<b><a href=\"https://github.com/Unpackerr/unpackerr/releases\">Unpackerr</a></b>: ` +
 	`{{rawencode (htmlencode .Title) -}}
     \n<b>Title</b>: {{rawencode (htmlencode (index .IDs "title")) -}}
-    \n<b>App</b>: {{htmlencode .App -}}
+    \n<b>App</b>: {{rawencode (htmlencode .App) -}}
     \n\n<b>Path</b>: <code>{{rawencode (htmlencode .Path)}}</code>
   {{- if .Data }}\n
     {{- if .Data.Elapsed.Duration}}\n <b>Elapsed</b>: {{.Data.Elapsed}}{{end -}}

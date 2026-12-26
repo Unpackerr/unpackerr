@@ -70,10 +70,10 @@ const WebhookTemplateNotifiarr = `{
   "path": {{encode .Path}},
   "app": {{encode .App}},
   "ids": {
-    {{$s := separator ",\n"}}{{range $key, $value := .IDs}}{{call $s}}"{{$key}}": {{encode $value}}{{end}}
+    {{$s := separator ",\n"}}{{range $key, $value := .IDs}}{{call $s}}{{encode $key}}: {{encode $value}}{{end}}
   },
 {{ if .CustomIDs }}  "customIDs": {
-    {{$s := separator ",\n"}}{{range $key, $value := .CustomIDs}}{{call $s}}"{{$key}}": {{encode $value}}{{end}}
+    {{$s := separator ",\n"}}{{range $key, $value := .CustomIDs}}{{call $s}}{{encode $key}}: {{encode $value}}{{end}}
   },
 {{ end }}  "unpackerr_eventtype": "{{.Event}}",
   "retries": {{.Retries}},
@@ -81,8 +81,8 @@ const WebhookTemplateNotifiarr = `{
   "time": "{{.Time}}",
 {{ if .Data }}    "data": {
     "error": {{encode .Data.Error}},
-    "archives": [{{$s := separator ","}}{{range $index, $value := .Data.Archives}}{{call $s}}"{{$value}}"{{end}}],
-    "files": [{{$s := separator ","}}{{range $index, $value := .Data.Files}}{{call $s}}"{{$value}}"{{end}}],
+    "archives": [{{$s := separator ","}}{{range $index, $value := .Data.Archives}}{{call $s}}{{encode $value}}{{end}}],
+    "files": [{{$s := separator ","}}{{range $index, $value := .Data.Files}}{{call $s}}{{encode $value}}{{end}}],
     "start": "{{.Data.Start}}",
     "tmp_folder": {{encode .Data.Output}},
     "bytes": "{{.Data.Bytes}}",
@@ -99,21 +99,21 @@ const WebhookTemplateNotifiarr = `{
 `
 
 const WebhookTemplateTelegram = `{
-  "chat_id": "{{nickname}}",
+  "chat_id": {{encode (nickname)}},
   "parse_mode": "HTML",
   "disable_web_page_preview": true,
   "text": "<b><a href=\"https://github.com/Unpackerr/unpackerr/releases\">Unpackerr</a></b>: ` +
 	`{{rawencode (htmlencode .Title) -}}
-    \n<b>Title</b>: {{rawencode (index .IDs "title") -}}
+    \n<b>Title</b>: {{rawencode (htmlencode (index .IDs "title")) -}}
     \n<b>App</b>: {{htmlencode .App -}}
-    \n\n<b>Path</b>: <code>{{rawencode .Path}}</code>
+    \n\n<b>Path</b>: <code>{{rawencode (htmlencode .Path)}}</code>
   {{- if .Data }}\n
     {{- if .Data.Elapsed.Duration}}\n <b>Elapsed</b>: {{.Data.Elapsed}}{{end -}}
     {{ if .Data.Archives}}\n <b>Archives</b>: {{len .Data.Archives}}{{end -}}
     {{ if .Data.Files}}\n <b>Files</b>: {{len .Data.Files}}{{end -}}
     {{ if .Data.Bytes}}\n <b>Size</b>: {{humanbytes .Data.Bytes}}{{end -}}
     {{ if and (gt .Event 1) (lt .Event 5)}}\n <b>Queue</b>: {{.Data.Queue}}{{end -}}
-    {{ if .Data.Error}}\n\n <b>ERROR</b>: <pre>{{rawencode .Data.Error}}</pre>\n{{end -}}
+    {{ if .Data.Error}}\n\n <b>ERROR</b>: <pre>{{rawencode (htmlencode .Data.Error)}}</pre>\n{{end -}}
   {{end -}}"
 }
 `
@@ -146,7 +146,7 @@ const WebhookTemplateGotify = `{
 
 // WebhookTemplateDiscord is used when sending a webhook to discord.com.
 const WebhookTemplateDiscord = `{
-  "username": "{{nickname}}",
+  "username": {{encode (nickname)}},
   "avatar_url": "https://unpackerr.zip/img/icon.png",
   "embeds": [{
     "title": {{encode (index .IDs "title")}},
@@ -186,10 +186,11 @@ const WebhookTemplateDiscord = `{
 }
 `
 
-const WebhookTemplatePushover = `token={{token}}&user={{channel}}&html=1&title={{formencode .Title}}&` +
-	`{{if nickname}}device={{nickname}}&{{end}}message=<pre><b>App</b>: {{formencode (htmlencode .App)}}
-<b>Name</b>: {{formencode (index .IDs "title")}}
-<b>Path</b>: {{formencode .Path}}
+const WebhookTemplatePushover = `token={{formencode (token)}}&user={{formencode (channel)}}` +
+	`&html=1&title={{formencode .Title}}&` +
+	`{{if nickname}}device={{formencode (nickname)}}&{{end}}message=<pre><b>App</b>: {{formencode (htmlencode .App)}}
+<b>Name</b>: {{formencode (htmlencode (index .IDs "title"))}}
+<b>Path</b>: {{formencode (htmlencode .Path)}}
 {{ if .Data -}}
 {{ if .Data.Elapsed.Duration}}<b>Time</b>: {{.Data.Elapsed}}
 {{end}}{{ if .Data.Archives}}<b>RARs</b>: {{len .Data.Archives}}
@@ -197,14 +198,14 @@ const WebhookTemplatePushover = `token={{token}}&user={{channel}}&html=1&title={
 {{end}}{{ if .Data.Bytes}}<b>Bytes</b>: {{humanbytes .Data.Bytes}}
 {{end}}{{ if and (gt .Event 1) (lt .Event 5)}}<b>Queue</b>: {{.Data.Queue}}
 {{end}}{{ if .Data.Error}}
-<font color="#FF0000"><b>ERROR</b>: {{formencode .Data.Error}}</font>
+<font color="#FF0000"><b>ERROR</b>: {{formencode (htmlencode .Data.Error)}}</font>
 {{end}}{{end -}}</pre>`
 
 // WebhookTemplateSlack is a built-in template for sending a message to Slack.
 const WebhookTemplateSlack = `
 {
-  "username": "{{nickname}}",
-  {{if channel}}"channel": "{{channel}}",{{end}}
+  "username": {{encode (nickname)}},
+  {{if channel}}"channel": {{encode (channel)}},{{end}}
   "icon_url": "https://unpackerr.zip/img/icon.png",
   "blocks": [
     {
@@ -418,7 +419,11 @@ func rawEncodeJSON(value any) (string, error) {
 		return "", err
 	}
 
-	return strings.Trim(encoded, `"`), nil
+	if len(encoded) >= 2 && encoded[0] == '"' && encoded[len(encoded)-1] == '"' {
+		return encoded[1 : len(encoded)-1], nil
+	}
+
+	return encoded, nil
 }
 
 func separator(separator string) func() string {

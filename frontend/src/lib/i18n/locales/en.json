@@ -601,9 +601,9 @@
         "tooltip": "Lets X-Forwarded-For be trusted in HTTP logs. Example: 127.0.0.1/32 or 10.1.2.0/24."
       },
       "wsOrigins": {
-        "label": "WebSocket origins",
-        "description": "Extra Origin hosts allowed to open the live UI socket, one per line.",
-        "tooltip": "Empty keeps same-origin, which is what the embedded UI needs. Add a host when the browser is on another origin, for example localhost:5173. Do not use * unless you mean to allow every site."
+        "label": "Trusted origins",
+        "description": "Extra Origin hosts allowed to open the live UI socket and send writes, one per line.",
+        "tooltip": "Empty keeps same-origin, which is what the embedded UI needs. Add a host when the browser is on another origin, for example localhost:5173. A matching origin may also log in and save config. Do not use * unless you mean to allow every site."
       },
       "keyName": {
         "label": "Name",

@@ -147,18 +147,7 @@ func (u *Unpackerr) systemExportHandler(response http.ResponseWriter, request *h
 func (u *Unpackerr) configEnvHandler(response http.ResponseWriter, request *http.Request) {
 	info, _ := request.Context().Value(authCtxKey).(authInfo)
 
-	var owners map[string]ConfigSection
-
-	err := u.onMainLoop(request.Context(), func() error {
-		owners = envOwners(u.Config, u.envUsed)
-		return nil
-	})
-	if err != nil {
-		writeJSON(response, http.StatusGatewayTimeout, map[string]string{"error": err.Error()})
-		return
-	}
-
-	writeJSON(response, http.StatusOK, u.envPairsPublic(info, owners))
+	writeJSON(response, http.StatusOK, u.envPairsPublic(info, envOwners(u.envUsed)))
 }
 
 func (u *Unpackerr) envPairsPublic(info authInfo, owners map[string]ConfigSection) map[string]string {

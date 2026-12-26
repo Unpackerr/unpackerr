@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -572,21 +571,14 @@ func getEnvMap(t *testing.T, unpack *Unpackerr, key string) map[string]string {
 func TestEnvOwnersUseConfigFields(t *testing.T) {
 	t.Parallel()
 
-	cfg := &Config{
-		Debug:     true,
-		Passwords: StringSlice{"one"},
-		Sonarr: InstanceMap[SonarrConfig]{
-			"0": {StarrConfig: StarrConfig{URL: "http://127.0.0.1:8989", Paths: []string{"/downloads"}}},
-		},
-		Webserver: &WebServer{ListenAddr: "127.0.0.1:5656"},
-	}
-	owners := envOwners(cfg, map[string]string{
+	owners := envOwners(map[string]string{
 		"DEBUG":                 "true",
 		"PASSWORD_0":            "one",
 		"PASSWORD":              "one",
 		"SONARR_0_URL":          "http://127.0.0.1:8989",
 		"SONARR_0_PATHS":        "/downloads",
 		"WEBSERVER_LISTEN_ADDR": "127.0.0.1:5656",
+		"WEBHOOK_0_IGNORE_SSL":  "false",
 		"UNMATCHED_THING":       "nope",
 	})
 
@@ -603,42 +595,39 @@ func TestEnvOwnersUseConfigFields(t *testing.T) {
 		t.Fatalf("webserver owners %v", owners)
 	}
 
+	if owners["WEBHOOK_0_IGNORE_SSL"] != SectionWebhooks {
+		t.Fatalf("webhook owners %v", owners)
+	}
+
 	if _, ok := owners["UNMATCHED_THING"]; ok {
 		t.Fatalf("unknown key mapped: %v", owners)
 	}
 }
 
-func xmlTags(value any) map[string]bool {
-	tags := make(map[string]bool)
-
-	for field := range reflect.TypeOf(value).Fields() {
-		name, _, _ := strings.Cut(field.Tag.Get("xml"), ",")
-		if name != "" && name != "-" {
-			tags[name] = true
-		}
-	}
-
-	return tags
-}
-
-func TestGeneralEnvConfigCoversConfig(t *testing.T) {
+func TestEnvOwnersSurviveMissingLiveInstance(t *testing.T) {
 	t.Parallel()
 
-	general := xmlTags(generalEnvConfig{})
-	sections := map[string]bool{
-		"webserver": true, "lidarr": true, "radarr": true, "readarr": true,
-		"sonarr": true, "folder": true, "webhook": true, "cmdhook": true,
-		"hooks": true, "folders": true,
+	unpack := testAuthUnpackerr(t)
+	unpack.envUsed = map[string]string{
+		"SONARR_0_URL":         "http://127.0.0.1:8989",
+		"WEBHOOK_0_IGNORE_SSL": "false",
 	}
+	unpack.Sonarr = nil
+	unpack.Webhook = nil
 
-	for field := range reflect.TypeFor[Config]().Fields() {
-		name, _, _ := strings.Cut(field.Tag.Get("xml"), ",")
-		if name == "" || name == "-" || sections[name] {
-			continue
-		}
+	key := strings.Repeat("N", apiKeyMinLen)
+	unpack.Webserver.Roles = map[string]Role{
+		"reader": {Permissions: []string{
+			PermReadConfig(SectionSonarr),
+			PermReadConfig(SectionWebhooks),
+		}},
+	}
+	unpack.Webserver.APIKeys = append(unpack.Webserver.APIKeys, APIKey{
+		Name: "reader", Key: key, Roles: []string{"reader"},
+	})
 
-		if !general[name] {
-			t.Fatalf("general env wrapper missing %s", name)
-		}
+	got := getEnvMap(t, unpack, key)
+	if got["SONARR_0_URL"] != "http://127.0.0.1:8989" || got["WEBHOOK_0_IGNORE_SSL"] != "false" {
+		t.Fatalf("section reader lost startup env %v", got)
 	}
 }

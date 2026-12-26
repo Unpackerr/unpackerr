@@ -45,18 +45,19 @@ func (u *Unpackerr) guardConfigTest(section ConfigSection, raw json.RawMessage, 
 		return false, err
 	}
 
-	u.configMu.RLock()
-	stored := u.fileInstanceLocked(section, strings.TrimSpace(body.Slug))
-	storedURL := fileInstanceURL(stored)
+	slug := strings.TrimSpace(body.Slug)
 
+	u.configMu.RLock()
+	stored := u.fileInstanceLocked(section, slug)
+	storedURL := fileInstanceURL(stored)
+	liveURL := u.liveInstanceURLLocked(section, slug)
 	u.configMu.RUnlock()
 
-	if err := checkTestFileRefs(strings.TrimSpace(body.Slug), stored, body); err != nil {
+	if err := checkTestFileRefs(slug, stored, body); err != nil {
 		return false, err
 	}
 
-	posted := strings.TrimSpace(body.URL)
-	if posted != "" && storedURL != "" && posted != storedURL {
+	if probeDestinationChanged(body.URL, storedURL, liveURL) {
 		if err := rejectPostedFileRefs(body); err != nil {
 			return false, err
 		}
@@ -65,6 +66,29 @@ func (u *Unpackerr) guardConfigTest(section ConfigSection, raw json.RawMessage, 
 	}
 
 	return false, nil
+}
+
+// probeDestinationChanged reports whether a test URL leaves the live probe
+// destination. The file URL still counts as unchanged so a filepath: round-trip
+// can expand, unless an environment override moved the live URL.
+func probeDestinationChanged(posted, fileURL, liveURL string) bool {
+	posted = strings.TrimSpace(posted)
+	if posted == "" {
+		return false
+	}
+
+	fileURL = strings.TrimSpace(fileURL)
+	liveURL = strings.TrimSpace(liveURL)
+
+	if liveURL != "" && posted == liveURL {
+		return false
+	}
+
+	if fileURL != "" && posted == fileURL {
+		return liveURL != "" && liveURL != fileURL && !strings.HasPrefix(fileURL, filePrefix)
+	}
+
+	return true
 }
 
 func (u *Unpackerr) fileSectionValueLocked(section ConfigSection) any {
@@ -80,19 +104,35 @@ func (u *Unpackerr) fileInstanceLocked(section ConfigSection, slug string) any {
 		return nil
 	}
 
+	return sectionInstance(u.fileConfig, section, slug)
+}
+
+func (u *Unpackerr) liveInstanceURLLocked(section ConfigSection, slug string) string {
+	if slug == "" {
+		return ""
+	}
+
+	return fileInstanceURL(sectionInstance(u.Config, section, slug))
+}
+
+func sectionInstance(cfg *Config, section ConfigSection, slug string) any {
+	if cfg == nil {
+		return nil
+	}
+
 	switch section {
 	case SectionSonarr:
-		return u.fileConfig.Sonarr[slug]
+		return cfg.Sonarr[slug]
 	case SectionRadarr:
-		return u.fileConfig.Radarr[slug]
+		return cfg.Radarr[slug]
 	case SectionLidarr:
-		return u.fileConfig.Lidarr[slug]
+		return cfg.Lidarr[slug]
 	case SectionReadarr:
-		return u.fileConfig.Readarr[slug]
+		return cfg.Readarr[slug]
 	case SectionWebhooks:
-		return u.fileConfig.Webhook[slug]
+		return cfg.Webhook[slug]
 	case SectionCmdhooks:
-		return u.fileConfig.Cmdhook[slug]
+		return cfg.Cmdhook[slug]
 	default:
 		return nil
 	}
@@ -153,7 +193,7 @@ func decodeSectionValue(section ConfigSection, raw json.RawMessage) (any, error)
 		return next, nil
 	case SectionHooks:
 		var next HooksConfig
-		if err := unmarshalObject(raw, &next); err != nil {
+		if err := unmarshalStrict(raw, &next); err != nil {
 			return nil, err
 		}
 
@@ -175,10 +215,10 @@ func decodeInstances[T any](raw json.RawMessage) (InstanceMap[T], error) {
 }
 
 func checkTypedFileRefs(section ConfigSection, stored, next any) error {
-	return walkFileRefs(section, "", stored, next)
+	return walkFileRefs(section, "", "", stored, next)
 }
 
-func walkFileRefs(section ConfigSection, path string, stored, next any) error {
+func walkFileRefs(section ConfigSection, path, field string, stored, next any) error {
 	nextVal := reflect.ValueOf(next)
 	if !nextVal.IsValid() {
 		return nil
@@ -204,7 +244,7 @@ func walkFileRefs(section ConfigSection, path string, stored, next any) error {
 
 	switch nextVal.Kind() {
 	case reflect.String:
-		return checkTypedString(section, path, storedStringValue(storedVal), nextVal.String())
+		return checkTypedString(section, path, field, storedStringValue(storedVal), nextVal.String())
 	case reflect.Struct:
 		return walkStructFileRefs(section, path, storedVal, nextVal)
 	case reflect.Map:
@@ -234,7 +274,8 @@ func walkStructFileRefs(section ConfigSection, path string, stored, next reflect
 			storedField = stored.Field(idx)
 		}
 
-		if err := walkFileRefs(section, child, valueInterface(storedField), valueInterface(next.Field(idx))); err != nil {
+		if err := walkFileRefs(section, child, jsonFieldName(field),
+			valueInterface(storedField), valueInterface(next.Field(idx))); err != nil {
 			return err
 		}
 	}
@@ -259,7 +300,7 @@ func walkMapFileRefs(section ConfigSection, path string, stored, next reflect.Va
 			}
 		}
 
-		if err := walkFileRefs(section, child, storedChild, valueInterface(next.MapIndex(key))); err != nil {
+		if err := walkFileRefs(section, child, "", storedChild, valueInterface(next.MapIndex(key))); err != nil {
 			return err
 		}
 	}
@@ -275,7 +316,7 @@ func walkSliceFileRefs(section ConfigSection, path string, stored, next reflect.
 		}
 
 		child := fmt.Sprintf("%s.%d", path, idx)
-		if err := walkFileRefs(section, child, storedChild, valueInterface(next.Index(idx))); err != nil {
+		if err := walkFileRefs(section, child, "", storedChild, valueInterface(next.Index(idx))); err != nil {
 			return err
 		}
 	}
@@ -283,13 +324,8 @@ func walkSliceFileRefs(section ConfigSection, path string, stored, next reflect.
 	return nil
 }
 
-func checkTypedString(section ConfigSection, path, stored, next string) error {
+func checkTypedString(section ConfigSection, path, field, stored, next string) error {
 	next = strings.TrimSpace(next)
-
-	field := path
-	if _, last, ok := strings.CutLast(path, "."); ok {
-		field = last
-	}
 
 	if section == SectionGeneral && field == "logFile" && next != "" && next != strings.TrimSpace(stored) {
 		return fmt.Errorf("%w: logFile can only be changed by an admin", errConfigGuard)
@@ -396,13 +432,18 @@ func typedContainsFileRef(value any) bool {
 }
 
 func typedTemplatePath(value any) string {
-	var path string
+	switch typed := value.(type) {
+	case *WebhookConfig:
+		if typed == nil {
+			return ""
+		}
 
-	_ = walkNamedStrings(value, "templatePath", func(text string) {
-		path = strings.TrimSpace(text)
-	})
-
-	return path
+		return strings.TrimSpace(typed.TmplPath)
+	case WebhookConfig:
+		return strings.TrimSpace(typed.TmplPath)
+	default:
+		return ""
+	}
 }
 
 func checkTestFileRefs(slug string, stored any, body configTestRequest) error {
@@ -413,13 +454,13 @@ func checkTestFileRefs(slug string, stored any, body configTestRequest) error {
 	}
 
 	for field, value := range fields {
-		if err := checkTypedString("", slug+"."+field, storedFieldString(stored, field), value); err != nil {
+		if err := checkTypedString("", slug+"."+field, field, storedFieldString(stored, field), value); err != nil {
 			return err
 		}
 	}
 
 	for name, value := range body.Headers {
-		if err := checkTypedString("", slug+".headers."+name, storedHeader(stored, name), value); err != nil {
+		if err := checkTypedString("", slug+".headers."+name, "", storedHeader(stored, name), value); err != nil {
 			return err
 		}
 	}
@@ -443,13 +484,41 @@ func rejectPostedFileRefs(body configTestRequest) error {
 }
 
 func storedFieldString(stored any, jsonName string) string {
-	var found string
+	return structFieldString(reflect.ValueOf(stored), jsonName)
+}
 
-	_ = walkNamedStrings(stored, jsonName, func(text string) {
-		found = text
-	})
+func structFieldString(value reflect.Value, jsonName string) string {
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return ""
+		}
 
-	return found
+		value = value.Elem()
+	}
+
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return ""
+	}
+
+	typ := value.Type()
+	for idx := range typ.NumField() {
+		field := typ.Field(idx)
+		if field.PkgPath != "" {
+			continue
+		}
+
+		if jsonFieldName(field) == jsonName {
+			return storedStringValue(value.Field(idx))
+		}
+
+		if field.Anonymous {
+			if found := structFieldString(value.Field(idx), jsonName); found != "" {
+				return found
+			}
+		}
+	}
+
+	return ""
 }
 
 func storedHeader(stored any, name string) string {
@@ -479,34 +548,14 @@ func storedHeader(stored any, name string) string {
 	return item.String()
 }
 
-func folderPutError(files, expanded InstanceMap[FolderConfig], err error) error {
-	msg := err.Error()
-	changed := false
-
-	for slug, folder := range files {
-		if folder == nil || !typedContainsFileRef(folder) {
-			continue
+func folderPutError(files InstanceMap[FolderConfig], err error) error {
+	for _, folder := range files {
+		if folder != nil && typedContainsFileRef(folder) {
+			return errFolderPath
 		}
-
-		live := expanded[slug]
-		if live == nil {
-			continue
-		}
-
-		_ = walkStrings(live, func(text string) {
-			text = strings.TrimSpace(text)
-			if text != "" && strings.Contains(msg, text) {
-				msg = strings.ReplaceAll(msg, text, slug)
-				changed = true
-			}
-		})
 	}
 
-	if !changed {
-		return err
-	}
-
-	return fmt.Errorf("%w: %s", errFolderPath, msg)
+	return err
 }
 
 func rejectDuplicateJSONKeys(raw json.RawMessage) error {

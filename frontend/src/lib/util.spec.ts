@@ -5,6 +5,7 @@ import {
   explicitDeleteDelay,
   explicitSyncthingStall,
   explicitTimeout,
+  escapeHtml,
   helpToHtml,
   helpToInline,
   readCookie,
@@ -21,6 +22,14 @@ describe('deepEqual and deepCopy', () => {
     const copy = deepCopy(src)
     copy.a.push(2)
     expect(src.a).toEqual([1])
+  })
+})
+
+describe('escapeHtml', () => {
+  it('escapes markup and quotes', () => {
+    expect(escapeHtml(`<b a="b" c='d'>&`)).toBe(
+      '&lt;b a=&quot;b&quot; c=&#39;d&#39;&gt;&amp;',
+    )
   })
 })
 

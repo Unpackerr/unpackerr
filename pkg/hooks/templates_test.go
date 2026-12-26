@@ -505,3 +505,95 @@ func TestMattermostEncodesNicknameAndChannel(t *testing.T) {
 		t.Fatalf("%+v", payload)
 	}
 }
+
+func TestBuiltinTemplatesEncodeHostileValues(t *testing.T) {
+	t.Parallel()
+
+	hostile := "a\"b\\c\n</b>&\""
+	payload := &Payload{
+		Path:  "/dl/" + hostile,
+		App:   "Sonarr",
+		IDs:   map[string]any{"title": hostile, `id"key`: "v"},
+		Event: extract.EXTRACTED,
+		Time:  time.Unix(0, 0).UTC(),
+		Data: &XtractPayload{
+			Error:    hostile,
+			Archives: []string{"arch" + hostile},
+			Files:    []string{`file", "unpackerr_eventtype": "forged`},
+		},
+	}
+
+	for _, name := range []string{
+		"notifiarr", "discord", "telegram", "slack", "pushover", "gotify", "apprise", "mattermost",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertHostileTemplate(t, name, payload)
+		})
+	}
+
+	assertNotifiarrHostileJSON(t, renderHookTemplate(t, "notifiarr", payload), payload)
+}
+
+func assertNotifiarrHostileJSON(t *testing.T, body string, payload *Payload) {
+	t.Helper()
+
+	var parsed struct {
+		Event string `json:"unpackerr_eventtype"`
+		Data  struct {
+			Files []string `json:"files"`
+		} `json:"data"`
+		IDs map[string]any `json:"ids"`
+	}
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		t.Fatal(err)
+	}
+
+	if parsed.Event == "forged" {
+		t.Fatalf("event type was overwritten:\n%s", body)
+	}
+
+	if len(parsed.Data.Files) != 1 || parsed.Data.Files[0] != payload.Data.Files[0] {
+		t.Fatalf("files %+v", parsed.Data.Files)
+	}
+
+	if parsed.IDs[`id"key`] != "v" {
+		t.Fatalf("ids %+v", parsed.IDs)
+	}
+}
+
+func assertHostileTemplate(t *testing.T, name string, payload *Payload) {
+	t.Helper()
+
+	body := renderHookTemplate(t, name, payload)
+	if name == "pushover" {
+		values, err := url.ParseQuery(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if values.Get("token") != "tok" || values.Get("user") != "chan" || values.Get("device") != "bot" {
+			t.Fatalf("pushover fields %v", values)
+		}
+
+		return
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		t.Fatalf("%s invalid json: %v\n%s", name, err, body)
+	}
+}
+
+func TestRawEncodeKeepsTrailingQuote(t *testing.T) {
+	t.Parallel()
+
+	got, err := rawEncodeJSON(`ends"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got != `ends\"` {
+		t.Fatalf("rawencode %q", got)
+	}
+}

@@ -2,15 +2,20 @@ package unpackerr
 
 import (
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 )
 
 // withCrossOriginGuard rejects unsafe browser requests from another origin.
 // Requests with neither Origin nor Sec-Fetch-Site still pass, so curl and
-// API clients keep working. Trust-page ws_origins are accepted as well.
+// API clients keep working. A request whose Origin matches ws_origins is
+// accepted too, using the same case-insensitive path.Match rules as GET /ws.
 func (u *Unpackerr) withCrossOriginGuard(next http.Handler) http.Handler {
+	guard := http.NewCrossOriginProtection()
+
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if err := u.crossOriginProtection().Check(request); err != nil {
+		if err := guard.Check(request); err != nil && !u.originAllowedByWSPatterns(request.Header.Get("Origin")) {
 			writeJSON(response, http.StatusForbidden, map[string]string{"error": "cross-origin request rejected"})
 			return
 		}
@@ -19,38 +24,30 @@ func (u *Unpackerr) withCrossOriginGuard(next http.Handler) http.Handler {
 	})
 }
 
-func (u *Unpackerr) crossOriginProtection() *http.CrossOriginProtection {
-	guard := http.NewCrossOriginProtection()
-
-	for _, origin := range u.trustedCrossOrigins() {
-		_ = guard.AddTrustedOrigin(origin)
+// originAllowedByWSPatterns reports whether origin matches a ws_origins entry.
+// Matching follows the websocket library: case-insensitive path.Match, against
+// the origin host, or against scheme://host when the pattern contains "://".
+func (u *Unpackerr) originAllowedByWSPatterns(origin string) bool {
+	if origin == "" {
+		return false
 	}
 
-	return guard
-}
-
-// trustedCrossOrigins turns ws_origins entries into Origin values.
-// A host pattern such as localhost:5173 becomes both http and https.
-func (u *Unpackerr) trustedCrossOrigins() []string {
-	patterns := u.wsOriginPatterns()
-	if len(patterns) == 0 {
-		return nil
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" {
+		return false
 	}
 
-	out := make([]string, 0, len(patterns)+len(patterns))
-
-	for _, pattern := range patterns {
-		if pattern == "*" || strings.ContainsAny(pattern, "*?") {
-			continue
-		}
-
+	for _, pattern := range u.wsOriginPatterns() {
+		target := parsed.Host
 		if strings.Contains(pattern, "://") {
-			out = append(out, strings.TrimRight(pattern, "/"))
-			continue
+			target = parsed.Scheme + "://" + parsed.Host
 		}
 
-		out = append(out, "http://"+pattern, "https://"+pattern)
+		matched, matchErr := path.Match(strings.ToLower(pattern), strings.ToLower(target))
+		if matchErr == nil && matched {
+			return true
+		}
 	}
 
-	return out
+	return false
 }

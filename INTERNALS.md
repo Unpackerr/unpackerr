@@ -312,7 +312,7 @@ Order in `authenticate`:
 3. Proxy `webauth` / header auth if `ui_password` is that type **and** `RemoteAddr` is in `upstreams`
 4. Session cookie (login). Session identity gets **all** permissions and the generated/admin API key in `authInfo.apiKey`. A leftover password session is **not** used when `ui_password` is `webauth` or `noauth`.
 
-Unsafe methods (`POST`, `PUT`, and the rest except `GET`, `HEAD`, and `OPTIONS`) are rejected with **403** when the browser marks them cross-origin (`Sec-Fetch-Site` or an `Origin` whose host differs from `Host`). Requests with neither header still pass, so curl and API clients keep working. Origins listed in `ws_origins` are accepted too, which covers a reverse proxy that rewrites `Host`.
+Unsafe methods (`POST`, `PUT`, and the rest except `GET`, `HEAD`, and `OPTIONS`) are rejected with **403** when the browser marks them cross-origin (`Sec-Fetch-Site` or an `Origin` whose host differs from `Host`). Requests with neither header still pass, so curl and API clients keep working. An `Origin` that matches a `ws_origins` entry is accepted too, using the same case-insensitive `path.Match` rules as `GET /ws`. That covers a reverse proxy that rewrites `Host`.
 
 `noauth` is a `ui_password` type for the UI, not “skip API auth”.
 

@@ -111,7 +111,7 @@ func TestSkipExtensionsWatchedFolder(t *testing.T) {
 		}
 
 		writeZip(t, name, entries)
-		testSkipFolder(t, dir, name, want)
+		testSkipFolder(t, dir, name, true, want)
 
 		if containsFileBase(dir, "run.ExE") || containsFileBase(dir, "subtitle.srt") != mixed {
 			t.Fatalf("unexpected output for mixed=%v", mixed)
@@ -123,15 +123,17 @@ func TestSkipExtensionsWatchedFolder(t *testing.T) {
 	}
 }
 
-func testSkipFolder(t *testing.T, dir, name string, want ExtractStatus) {
+func testSkipFolder(t *testing.T, dir, name string, moveBack bool, want ExtractStatus) (*Unpackerr, *Folder) {
 	t.Helper()
 
-	cfg := &FolderConfig{Path: dir, MoveBack: true, DeleteOrig: true}
+	cfg := &FolderConfig{Path: dir, MoveBack: moveBack, DeleteOrig: true}
+	cfg.DeleteAfter = &cnfg.Duration{Duration: time.Second}
 	unpack := newFolderUnpack(t, cfg)
 	unpack.SkipExtensions = StringSlice{"exe"}
 
 	unpack.Xtractr = xtractr.NewQueue(&xtractr.Config{Logger: unpack.Logger, Suffix: suffix})
-	defer unpack.Stop()
+
+	t.Cleanup(func() { unpack.Stop() })
 
 	folder := &Folder{Config: cfg}
 	unpack.folders.Folders[name] = folder
@@ -150,7 +152,7 @@ func testSkipFolder(t *testing.T, dir, name string, want ExtractStatus) {
 					t.Fatalf("expected status %v, got %v, status %v", want, resp.Error, folder.Status)
 				}
 
-				return
+				return unpack, folder
 			}
 		case prog := <-unpack.progChan:
 			unpack.handleProgress(prog)
@@ -172,4 +174,182 @@ func TestValidateSkipExtensions(t *testing.T) {
 	if err := validateSkipExtensions([]string{".EXE", "lnk", "ps1"}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestSkipExtensionsDirectoryOnly(t *testing.T) {
+	t.Parallel()
+
+	for _, moveBack := range []bool{false, true} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "download")
+
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		tools := filepath.Join(dir, "tools.zip")
+		writeZip(t, tools, map[string]string{"Show/": "", "Show/setup.exe": "skip"})
+		unpack, folder := testSkipFolder(t, root, dir, moveBack, EXTRACTEDNOTHING)
+		unpack.checkFolderStats(folder.Updated.Add(time.Hour))
+
+		select {
+		case req := <-unpack.delChan:
+			t.Fatalf("directory-only output queued deletion of %v", req.Paths)
+		default:
+		}
+
+		if _, err := os.Stat(tools); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSkipExtensionsWatchedFolderDelete(t *testing.T) {
+	t.Parallel()
+
+	for _, moveBack := range []bool{false, true} {
+		for _, restart := range []bool{false, true} {
+			root := t.TempDir()
+			dir := filepath.Join(root, "download")
+
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			tools, movie := writeSiblingArchives(t, dir)
+			unpack, folder := testSkipFolder(t, root, dir, moveBack, EXTRACTED)
+
+			// The delete timer must protect the same sources after a restart.
+			if restart {
+				rec := historyFromExtract(dir, unpack.Map[dir])
+				restored := &Extract{Status: rec.Status, Updated: rec.Updated}
+				applyHistoryRestoreResp(restored, rec, "")
+
+				unpack.folders.Folders[dir] = folderFromExtract(restored, folder.Config)
+			}
+
+			unpack.checkFolderStats(folder.Updated.Add(time.Hour))
+			checkQueuedDeletion(t, unpack, tools, movie)
+		}
+	}
+}
+
+func TestSkipExtensionsImportedSiblings(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	unpack, item := newRescanItem(t, dir)
+	item.Syncthing = false
+	item.DeleteOrig = true
+	unpack.SkipExtensions = StringSlice{"exe"}
+	tools, movie := writeSiblingArchives(t, dir)
+	files, _ := findDownloadArchives(item)
+	unpack.queueDownloadExtract("Show.Name", item, files, time.Now())
+
+	done := finishExtract(t, unpack)
+	if done.Error != nil || len(done.Skipped) != 1 || done.Skipped[0].Archive != tools {
+		t.Fatalf("unexpected skips %v, error %v", done.Skipped, done.Error)
+	}
+
+	unpack.lockHistory()
+	unpack.finishImported("Show.Name", item, time.Now())
+	unpack.unlockHistory()
+	checkQueuedDeletion(t, unpack, tools, movie)
+}
+
+func writeSiblingArchives(t *testing.T, dir string) (string, string) {
+	t.Helper()
+
+	tools, movie := filepath.Join(dir, "tools.zip"), filepath.Join(dir, "movie.zip")
+	writeZip(t, tools, map[string]string{"setup.exe": "skip"})
+	writeZip(t, movie, map[string]string{"movie.mkv": "keep"})
+
+	return tools, movie
+}
+
+func checkQueuedDeletion(t *testing.T, unpack *Unpackerr, keep, remove string) {
+	t.Helper()
+
+	select {
+	case req := <-unpack.delChan:
+		unpack.deleteRequest(req)
+	default:
+		t.Fatal("no deletion queued")
+	}
+
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("skipped archive lost: %v", err)
+	}
+
+	if _, err := os.Stat(remove); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed, got %v", remove, err)
+	}
+}
+
+func TestSkipExtensionsNestedWithPayload(t *testing.T) {
+	t.Parallel()
+
+	for _, moveBack := range []bool{false, true} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "download")
+
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		inner, err := buildZip(map[string][]byte{"setup.exe": []byte("skip")})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		outer := filepath.Join(dir, "outer.zip")
+		writeZip(t, outer, map[string]string{"inner.zip": string(inner), "movie.mkv": "keep"})
+
+		unpack, folder := testSkipFolder(t, root, dir, moveBack, EXTRACTED)
+
+		output := dir
+		if !moveBack {
+			output += suffix
+		}
+
+		movie := filepath.Join(output, "movie.mkv")
+		if _, err := os.Stat(movie); err != nil {
+			t.Fatal(err)
+		}
+
+		folder.Config.DeleteFiles = true
+		unpack.checkFolderStats(folder.Updated.Add(time.Hour))
+		checkQueuedDeletion(t, unpack, outer, movie)
+
+		select {
+		case req := <-unpack.delChan:
+			t.Fatalf("unexpected second deletion of %v", req.Paths)
+		default:
+		}
+	}
+}
+
+func TestSkipExtensionsRescan(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	unpack, item := newRescanItem(t, dir)
+	unpack.SkipExtensions = StringSlice{"exe"}
+	item.DeleteOrig = true
+	tools, movie := filepath.Join(dir, "tools.zip"), filepath.Join(dir, "movie.zip")
+	writeZip(t, tools, map[string]string{"setup.exe": "skip"})
+	rescanPass(t, unpack, item, time.Now())
+
+	// The second pass has no skipped members of its own.
+	writeZip(t, movie, map[string]string{"movie.mkv": "movie"})
+	rescanPass(t, unpack, item, time.Now())
+
+	if len(item.Resp.Skipped) != 1 || item.Resp.Skipped[0].Archive != tools {
+		t.Fatalf("lost first pass skips: %v", item.Resp.Skipped)
+	}
+
+	unpack.lockHistory()
+	unpack.finishImported("Show.Name", item, time.Now())
+	unpack.unlockHistory()
+	checkQueuedDeletion(t, unpack, tools, movie)
 }

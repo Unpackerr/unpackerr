@@ -266,6 +266,7 @@ func applyHistoryRestoreResp(item *Extract, rec HistoryRecord, errMsg string) {
 
 	item.Resp = &xtractr.Response{
 		NewFiles: append([]string(nil), rec.NewFiles...),
+		Retained: append([]string(nil), rec.Retained...),
 		Size:     rec.Bytes,
 		Output:   rec.Output,
 		Queued:   rec.Queue,
@@ -455,6 +456,7 @@ func folderFromExtract(item *Extract, cfg *FolderConfig) *Folder {
 
 	folder.Files = append([]string(nil), item.Resp.NewFiles...)
 	folder.Archives = item.Resp.Archives
+	folder.Retained = item.Resp.Retained
 
 	return folder
 }

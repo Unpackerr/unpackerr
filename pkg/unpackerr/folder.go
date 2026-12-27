@@ -287,16 +287,18 @@ func (u *Unpackerr) commitFolderExtract(folder *Folder, resp *xtractr.Response, 
 		return
 	}
 
-	// A filter can leave no output. Keep the original even when DeleteOrig
-	// is enabled, just as when there was nothing to extract.
-	if skippedAll(resp) {
+	folder.Archives = resp.Archives
+	folder.Retained = resp.Retained
+	folder.Files = resp.NewFiles
+
+	// Directories and logs can appear in NewFiles without a payload. An
+	// outer archive retained for a skipped child can still produce a movie.
+	if len(resp.Skipped) > 0 && resp.Size == 0 && len(deletableArchives(resp.Archives, resp.Retained)) == 0 {
 		folder.Status = EXTRACTEDNOTHING
 		return
 	}
 
-	folder.Archives = resp.Archives
 	folder.Status = EXTRACTED
-	folder.Files = resp.NewFiles
 }
 
 func (u *Unpackerr) finishFolderRemnants(folder *Folder, resp *xtractr.Response, status ExtractStatus) {
@@ -498,12 +500,16 @@ func (u *Unpackerr) deleteAfterReached(name string, now time.Time, folder *Folde
 		webhook = true
 	}
 
-	if folder.Config.DeleteOrig && !folder.Config.MoveBack {
-		u.queueDelete(&fileDeleteReq{Paths: []string{name}})
-		webhook = true
-	} else if folder.Config.DeleteOrig && len(folder.Archives) > 0 {
-		u.queueDelete(&fileDeleteReq{Paths: folder.Archives.List()})
-		webhook = true
+	if folder.Config.DeleteOrig {
+		paths := deletableArchives(folder.Archives, folder.Retained)
+		if !folder.Config.MoveBack && len(folder.Retained) == 0 {
+			paths = []string{name}
+		}
+
+		if len(paths) > 0 {
+			u.queueDelete(&fileDeleteReq{Paths: paths})
+			webhook = true
+		}
 	}
 
 	u.lockHistory()

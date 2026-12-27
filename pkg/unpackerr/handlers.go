@@ -428,21 +428,11 @@ func (u *Unpackerr) finishImported(name string, item *Extract, now time.Time) {
 
 	var webhook bool
 
-	if item.DeleteOrig && !skippedAll(item.Resp) {
+	if item.DeleteOrig && (item.Resp == nil || len(item.Resp.Retained) == 0) {
 		u.queueDelete(&fileDeleteReq{Paths: []string{item.Path}})
 		webhook = true //nolint:wsl_v5
-	} else if item.Resp != nil && len(item.Resp.NewFiles) > 0 {
-		// Delete extracted files and purge empty parents up to and including the download path.
-		// A Syncthing item names the files inside its extracted folders, so a file
-		// Syncthing delivered into one of them is left where it is.
-		u.queueDelete(&fileDeleteReq{
-			Paths:            item.Resp.NewFiles,
-			Exact:            hasUnpacked(item),
-			Files:            slices.Clone(item.OutputFiles),
-			PurgeEmptyParent: true,
-			PurgeEmptyRoot:   item.Path,
-		})
-		webhook = true //nolint:wsl_v5
+	} else if item.Resp != nil {
+		webhook = u.deleteImportedFiles(item)
 	}
 
 	if webhook {
@@ -453,6 +443,31 @@ func (u *Unpackerr) finishImported(name string, item *Extract, now time.Time) {
 	}
 
 	u.updateQueueStatus(&newStatus{Name: name, Status: DELETED, Resp: item.Resp}, now, webhook)
+}
+
+// When an archive must survive, remove only eligible originals and the
+// extracted output, never the entire download directory.
+func (u *Unpackerr) deleteImportedFiles(item *Extract) bool {
+	paths := item.Resp.NewFiles
+	if item.DeleteOrig {
+		paths = appendUnique(paths, deletableArchives(item.Resp.Archives, item.Resp.Retained))
+	}
+
+	if len(paths) == 0 {
+		return false
+	}
+
+	// A Syncthing item names the files inside its extracted folders, so a file
+	// Syncthing delivered into one of them is left where it is.
+	u.queueDelete(&fileDeleteReq{
+		Paths:            paths,
+		Exact:            hasUnpacked(item),
+		Files:            slices.Clone(item.OutputFiles),
+		PurgeEmptyParent: true,
+		PurgeEmptyRoot:   item.Path,
+	})
+
+	return true
 }
 
 // honorDisabledDeletes applies a negative instance delay to tracked items.
@@ -725,8 +740,21 @@ func (u *Unpackerr) getDownloadPath(outputPath, label, title string, paths []str
 	return filepath.Join(paths[0], title) // useless, but return something. :(
 }
 
-// skippedAll reports a successful filtered extraction with no files to import.
-func skippedAll(resp *xtractr.Response) bool {
-	return resp != nil && resp.X != nil && len(resp.X.SkipExtensions) != 0 && resp.Error == nil &&
-		len(resp.NewFiles) == 0 && len(resp.Refused) == 0 && resp.Size == 0
+// deletableArchives excludes every protected source volume, including
+// outer archives whose nested contents were fully skipped.
+func deletableArchives(archives xtractr.ArchiveList, retained []string) []string {
+	paths := archives.List()
+	if len(retained) == 0 {
+		return paths
+	}
+
+	keep := make(map[string]struct{}, len(retained))
+	for _, path := range retained {
+		keep[filepath.Clean(path)] = struct{}{}
+	}
+
+	return slices.DeleteFunc(paths, func(path string) bool {
+		_, protected := keep[filepath.Clean(path)]
+		return protected
+	})
 }

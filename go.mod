@@ -80,4 +80,4 @@ require (
 // socket type used by the published CVE-2026-98432 exploit.
 godebug multipathtcp=0
 
-replace golift.io/xtractr => github.com/LuizFmdr/xtractr v0.10.1-0.20261227204039-114dfa22b364
+replace golift.io/xtractr => github.com/LuizFmdr/xtractr v0.10.1-0.20261227234043-093c1dd11b20

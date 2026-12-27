@@ -66,6 +66,7 @@ type HistoryRecord struct {
 	NoRetry        bool                `json:"noRetry,omitempty"`
 	NewFiles       []string            `json:"newFiles,omitempty"`
 	OrigFiles      []string            `json:"origFiles,omitempty"`  // Archive paths; folder delete_orig after a restart.
+	Retained       []string            `json:"retained,omitempty"`   // Sources protected from delayed deletion.
 	ExtraFiles     []string            `json:"extraFiles,omitempty"` // Nested extras; display + restore Resp.Extras.
 	PreFiles       []string            `json:"preFiles,omitempty"`
 	Unpacked       []string            `json:"unpacked,omitempty"`    // Unpacked archives; a Syncthing rescan skips them.
@@ -411,6 +412,7 @@ func fillHistoryStats(rec *HistoryRecord, item *Extract) {
 	rec.Output = item.Resp.Output
 	rec.NewFiles = slices.Clone(item.Resp.NewFiles)
 	rec.OrigFiles = slices.Clone(item.Resp.Archives.List())
+	rec.Retained = slices.Clone(item.Resp.Retained)
 	rec.ExtraFiles = slices.Clone(item.Resp.Extras.List())
 
 	if item.Resp.Elapsed > 0 {

@@ -22,6 +22,8 @@
   let orig = $state<GeneralConfig | null>(null)
   let passwordsText = $state('')
   let origPasswords = $state('')
+  let extensions = $state('')
+  let origExtensions = $state('')
   let loading = $state(true)
   let saving = $state(false)
   let error = $state('')
@@ -100,7 +102,9 @@
       !loading &&
       cfg != null &&
       orig != null &&
-      (!deepEqual(cfg, orig) || passwordsText !== origPasswords),
+      (!deepEqual(cfg, orig) ||
+        passwordsText !== origPasswords ||
+        extensions !== origExtensions),
   )
 
   onMount(async () => {
@@ -119,8 +123,10 @@
       orig.dirMode = defaultMode(orig.dirMode, '0755')
       cfg.progress = defaultProgress(cfg.progress)
       orig.progress = defaultProgress(orig.progress)
+      extensions = (cfg.blockedExtensions ?? []).join(', ')
       passwordsText = (cfg.passwords ?? []).join('\n')
       origPasswords = passwordsText
+      origExtensions = extensions
     }
     loading = false
   })
@@ -128,6 +134,10 @@
   async function save() {
     if (!cfg) return
     saving = true
+    cfg.blockedExtensions = extensions
+      .split(/[,\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
     cfg.passwords = passwordsText
       .split('\n')
       .map((s) => s.trim())
@@ -137,6 +147,7 @@
     if (ok) {
       orig = deepCopy(cfg)
       origPasswords = passwordsText
+      origExtensions = extensions
     }
     saving = false
   }
@@ -310,6 +321,17 @@
             />
           </Col>
         {/if}
+        <Col md="12">
+          <Input
+            id="config.general.blockedExtensions"
+            type="textarea"
+            rows={2}
+            bind:value={extensions}
+            original={origExtensions}
+            disabled={!canWrite}
+            envVar="BLOCKED_EXTENSIONS"
+          />
+        </Col>
         <Col md="12">
           <Input
             id="config.general.passwords"

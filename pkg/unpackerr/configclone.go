@@ -61,6 +61,7 @@ func (r *ReadarrConfig) stripRuntime() { r.Queue, r.Readarr = nil, nil }
 func cloneConfig(src *Config) *Config {
 	dst := *src
 	dst.Passwords = append(StringSlice(nil), src.Passwords...)
+	dst.BlockedExtensions = append(StringSlice(nil), src.BlockedExtensions...)
 	dst.Webserver = cloneWebserver(src.Webserver)
 	dst.Lidarr = cloneStarrMap[LidarrConfig, *LidarrConfig](src.Lidarr)
 	dst.Radarr = cloneStarrMap[RadarrConfig, *RadarrConfig](src.Radarr)

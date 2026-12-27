@@ -238,6 +238,11 @@ func (u *Unpackerr) handleRemnants(
 		return 0, false
 	}
 
+	// A blocked output cannot succeed on retry. Leave existing files alone.
+	if errors.Is(resp.Error, xtractr.ErrBlockedExtension) {
+		return 0, false
+	}
+
 	remnants := u.classifyRemnants(resp, snapshot)
 	if len(remnants) == 0 {
 		return 0, false

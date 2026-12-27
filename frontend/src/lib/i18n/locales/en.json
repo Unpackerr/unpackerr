@@ -512,6 +512,11 @@
           "0": "(no history)"
         }
       },
+      "blockedExtensions": {
+        "label": "Blocked extensions",
+        "description": "Stop extraction before writing a matching file or link.",
+        "tooltip": "Separate extensions with commas, for example exe, lnk, ps1. The final extension is matched regardless of case. Applies to apps and watched folders, including nested extractions. Leave blank to allow all extensions."
+      },
       "remnantAction": {
         "label": "Remnant action",
         "description": "What to do when a leftover file blocks an extract.",

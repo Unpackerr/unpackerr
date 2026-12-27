@@ -110,6 +110,8 @@ func (u *Unpackerr) extractTrackedItem(name string, folder *Folder, now time.Tim
 
 	// extract it.
 	queueSize, err := u.Extract(&xtractr.Xtract{
+		BlockedExtensions: u.BlockedExtensions,
+
 		Password:         u.getPasswordFromPath(name),
 		Passwords:        u.Passwords,
 		Name:             name,
@@ -274,6 +276,9 @@ func (u *Unpackerr) finishFolderExtractWork(
 func (u *Unpackerr) commitFolderExtract(folder *Folder, resp *xtractr.Response, status ExtractStatus, remnants bool) {
 	if resp.Error != nil {
 		folder.Archives = resp.Archives
+		if errors.Is(resp.Error, xtractr.ErrBlockedExtension) {
+			folder.NoRetry = true
+		}
 	}
 
 	if remnants {
@@ -445,7 +450,7 @@ func (u *Unpackerr) checkFailedFolder(name string, folder *Folder, now time.Time
 		u.updateQueueStatus(&newStatus{Name: name, Status: DELETED, Resp: nil}, now, true)
 		u.unlockHistory()
 		delete(u.folders.Folders, name)
-		u.Printf("[Folder] Remnant left in place (remnant_action=off), giving up: %s", name)
+		u.Printf("[Folder] Extraction will not be retried: %s", name)
 	case elapsed >= u.RetryDelay.Duration && folder.Retries < u.maxRetries():
 		folder.Retries++
 		folder.Updated = now

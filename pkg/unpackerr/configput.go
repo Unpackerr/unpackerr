@@ -291,6 +291,10 @@ func (u *Unpackerr) putGeneral(raw json.RawMessage) (bool, error) {
 		return false, err
 	}
 
+	if err := validateBlockedExtensions(next.BlockedExtensions); err != nil {
+		return false, err
+	}
+
 	preview, err := u.applyEnvOverlay(func(cfg *Config) {
 		applyGeneral(cfg, next)
 	})
@@ -554,6 +558,7 @@ func applyGeneral(dst *Config, next generalConfig) {
 	dst.Progress = next.Progress
 	dst.KeepHistory = next.KeepHistory
 	dst.Passwords = append(StringSlice(nil), next.Passwords...)
+	dst.BlockedExtensions = append(StringSlice(nil), next.BlockedExtensions...)
 }
 
 func (u *Unpackerr) uiPasswordUser() string {

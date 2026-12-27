@@ -282,6 +282,8 @@ func (u *Unpackerr) queueDownloadExtract(name string, item *Extract, files xtrac
 	u.markItemQueued(name, item, snap, err, now)
 
 	xtract := &xtractr.Xtract{
+		BlockedExtensions: u.BlockedExtensions,
+
 		Password:       u.getPasswordFromPath(item.Path),
 		Passwords:      u.Passwords,
 		Name:           name,

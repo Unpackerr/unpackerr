@@ -512,9 +512,9 @@
           "0": "(geen geschiedenis)"
         }
       },
-      "blockedExtensions": {
-        "label": "Geblokkeerde extensies",
-        "description": "Stop het uitpakken voordat een overeenkomend bestand of een koppeling wordt aangemaakt.",
+      "skipExtensions": {
+        "label": "Extensies om over te slaan",
+        "description": "Sla overeenkomende bestanden en koppelingen over en pak de rest van het archief uit.",
         "tooltip": "Scheid extensies met komma’s, bijvoorbeeld exe, lnk, ps1. De laatste extensie wordt vergeleken zonder onderscheid tussen hoofdletters en kleine letters. Geldt voor apps en bewaakte mappen, ook bij genest uitpakken. Laat leeg om alle extensies toe te staan."
       },
       "remnantAction": {

@@ -66,7 +66,7 @@ func skipInvalidApp(err error) bool {
 //
 //nolint:lll
 type Config struct {
-	BlockedExtensions StringSlice `json:"blockedExtensions" toml:"blocked_extensions" xml:"blocked_extensions" yaml:"blockedExtensions"`
+	SkipExtensions StringSlice `json:"skipExtensions" toml:"skip_extensions" xml:"skip_extensions" yaml:"skipExtensions"`
 
 	Debug         bool                       `json:"debug"             toml:"debug"          xml:"debug"          yaml:"debug"`
 	Quiet         bool                       `json:"quiet"             toml:"quiet"          xml:"quiet"          yaml:"quiet"`
@@ -176,7 +176,7 @@ func (u *Unpackerr) retrieveAppQueues(now time.Time) {
 func (u *Unpackerr) validateApps() error {
 	for _, validate := range []func() error{
 		u.validateRemnantAction,
-		func() error { return validateBlockedExtensions(u.BlockedExtensions) },
+		func() error { return validateSkipExtensions(u.SkipExtensions) },
 		func() error { return validateStarrList[LidarrConfig, *LidarrConfig](u, u.Lidarr, starr.Lidarr) },
 		func() error { return validateStarrList[RadarrConfig, *RadarrConfig](u, u.Radarr, starr.Radarr) },
 		func() error { return validateStarrList[ReadarrConfig, *ReadarrConfig](u, u.Readarr, starr.Readarr) },
@@ -222,13 +222,13 @@ func (u *Unpackerr) haveQitem(name string, app starr.App) bool {
 	}
 }
 
-var errBlockedExtension = errors.New("blocked_extensions must contain individual file extensions such as exe or .lnk")
+var errSkipExtension = errors.New("skip_extensions must contain individual file extensions such as exe or .lnk")
 
-func validateBlockedExtensions(extensions []string) error {
+func validateSkipExtensions(extensions []string) error {
 	for _, extension := range extensions {
 		ext := strings.TrimPrefix(strings.TrimSpace(extension), ".")
 		if ext == "" || strings.ContainsAny(ext, "./\\:*?[] ,") || strings.IndexFunc(ext, unicode.IsControl) >= 0 {
-			return fmt.Errorf("%w: %q", errBlockedExtension, extension)
+			return fmt.Errorf("%w: %q", errSkipExtension, extension)
 		}
 	}
 

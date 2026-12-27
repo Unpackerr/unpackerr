@@ -123,7 +123,7 @@
       orig.dirMode = defaultMode(orig.dirMode, '0755')
       cfg.progress = defaultProgress(cfg.progress)
       orig.progress = defaultProgress(orig.progress)
-      extensions = (cfg.blockedExtensions ?? []).join(', ')
+      extensions = (cfg.skipExtensions ?? []).join(', ')
       passwordsText = (cfg.passwords ?? []).join('\n')
       origPasswords = passwordsText
       origExtensions = extensions
@@ -134,7 +134,7 @@
   async function save() {
     if (!cfg) return
     saving = true
-    cfg.blockedExtensions = extensions
+    cfg.skipExtensions = extensions
       .split(/[,\n]/)
       .map((s) => s.trim())
       .filter(Boolean)
@@ -323,13 +323,13 @@
         {/if}
         <Col md="12">
           <Input
-            id="config.general.blockedExtensions"
+            id="config.general.skipExtensions"
             type="textarea"
             rows={2}
             bind:value={extensions}
             original={origExtensions}
             disabled={!canWrite}
-            envVar="BLOCKED_EXTENSIONS"
+            envVar="SKIP_EXTENSIONS"
           />
         </Col>
         <Col md="12">

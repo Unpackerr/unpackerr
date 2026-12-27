@@ -107,11 +107,11 @@ file_mode = "0644"
 ## still applies.
 dir_mode = "0755"
 
+## Skip matching files and links while extracting the rest of each archive.
 ## Applies to Starr downloads and watched folders, including nested extractions.
 ## Use final extensions such as ["exe", "lnk", "ps1"]. Matching ignores case
-## and accepts a leading dot. A match fails extraction without automatic retries.
-## An empty list allows all extensions. This checks names only.
-blocked_extensions = []
+## and accepts a leading dot. An empty list skips nothing. Only names are checked.
+skip_extensions = []
 
 ## List of passwords to use for encrypted archives. Must be a list of strings.
 ## Use this special format as a password to read more passwords from a file:

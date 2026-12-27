@@ -282,8 +282,7 @@ func (u *Unpackerr) queueDownloadExtract(name string, item *Extract, files xtrac
 	u.markItemQueued(name, item, snap, err, now)
 
 	xtract := &xtractr.Xtract{
-		BlockedExtensions: u.BlockedExtensions,
-
+		SkipExtensions: u.SkipExtensions,
 		Password:       u.getPasswordFromPath(item.Path),
 		Passwords:      u.Passwords,
 		Name:           name,
@@ -429,7 +428,7 @@ func (u *Unpackerr) finishImported(name string, item *Extract, now time.Time) {
 
 	var webhook bool
 
-	if item.DeleteOrig {
+	if item.DeleteOrig && !skippedAll(item.Resp) {
 		u.queueDelete(&fileDeleteReq{Paths: []string{item.Path}})
 		webhook = true //nolint:wsl_v5
 	} else if item.Resp != nil && len(item.Resp.NewFiles) > 0 {
@@ -724,4 +723,10 @@ func (u *Unpackerr) getDownloadPath(outputPath, label, title string, paths []str
 	u.Debugf("%s: Configured paths do not exist and 'outputPath' is empty for: %s", label, title)
 
 	return filepath.Join(paths[0], title) // useless, but return something. :(
+}
+
+// skippedAll reports a successful filtered extraction with no files to import.
+func skippedAll(resp *xtractr.Response) bool {
+	return resp != nil && resp.X != nil && len(resp.X.SkipExtensions) != 0 && resp.Error == nil &&
+		len(resp.NewFiles) == 0 && len(resp.Refused) == 0 && resp.Size == 0
 }

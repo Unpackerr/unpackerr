@@ -512,9 +512,9 @@
           "0": "(sin historial)"
         }
       },
-      "blockedExtensions": {
-        "label": "Extensiones bloqueadas",
-        "description": "Detener la extracción antes de escribir un archivo o enlace coincidente.",
+      "skipExtensions": {
+        "label": "Extensiones que se omiten",
+        "description": "Omitir los archivos y enlaces que coincidan y extraer el resto del contenido.",
         "tooltip": "Separa las extensiones con comas, por ejemplo exe, lnk, ps1. Se comprueba la última extensión sin distinguir mayúsculas de minúsculas. Se aplica a las aplicaciones y carpetas vigiladas, incluso en extracciones anidadas. Deja el campo vacío para permitir todas las extensiones."
       },
       "remnantAction": {

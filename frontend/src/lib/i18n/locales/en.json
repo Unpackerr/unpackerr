@@ -512,9 +512,9 @@
           "0": "(no history)"
         }
       },
-      "blockedExtensions": {
-        "label": "Blocked extensions",
-        "description": "Stop extraction before writing a matching file or link.",
+      "skipExtensions": {
+        "label": "Extensions to skip",
+        "description": "Skip matching files and links and extract the rest of the archive.",
         "tooltip": "Separate extensions with commas, for example exe, lnk, ps1. The final extension is matched regardless of case. Applies to apps and watched folders, including nested extractions. Leave blank to allow all extensions."
       },
       "remnantAction": {

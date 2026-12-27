@@ -9,7 +9,7 @@ import (
 
 // generalConfig is the top-level Config fields that are not nested app lists.
 type generalConfig struct {
-	BlockedExtensions StringSlice `json:"blockedExtensions"`
+	SkipExtensions StringSlice `json:"skipExtensions"`
 
 	Debug         bool          `json:"debug"`
 	Quiet         bool          `json:"quiet"`
@@ -174,7 +174,7 @@ func generalConfigFrom(cfg *Config) generalConfig {
 		KeepHistory:   cfg.KeepHistory,
 		Passwords:     emptyIfNil(cfg.Passwords),
 
-		BlockedExtensions: emptyIfNil(cfg.BlockedExtensions),
+		SkipExtensions: emptyIfNil(cfg.SkipExtensions),
 	}
 }
 

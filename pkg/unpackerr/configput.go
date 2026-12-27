@@ -291,7 +291,7 @@ func (u *Unpackerr) putGeneral(raw json.RawMessage) (bool, error) {
 		return false, err
 	}
 
-	if err := validateBlockedExtensions(next.BlockedExtensions); err != nil {
+	if err := validateSkipExtensions(next.SkipExtensions); err != nil {
 		return false, err
 	}
 
@@ -558,7 +558,7 @@ func applyGeneral(dst *Config, next generalConfig) {
 	dst.Progress = next.Progress
 	dst.KeepHistory = next.KeepHistory
 	dst.Passwords = append(StringSlice(nil), next.Passwords...)
-	dst.BlockedExtensions = append(StringSlice(nil), next.BlockedExtensions...)
+	dst.SkipExtensions = append(StringSlice(nil), next.SkipExtensions...)
 }
 
 func (u *Unpackerr) uiPasswordUser() string {

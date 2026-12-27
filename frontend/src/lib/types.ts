@@ -221,7 +221,7 @@ export interface GeneralConfig {
   logFileMb: number
   logFileMode: string
   maxRetries: number
-  blockedExtensions: string[]
+  skipExtensions: string[]
   remnantAction: string
   fileMode: string
   dirMode: string

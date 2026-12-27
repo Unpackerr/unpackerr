@@ -8,8 +8,8 @@ code.cloudfoundry.org/bytefmt v0.102.0 h1:uopmH5kRC+mApN2KJ1GgJD5z3TTfYSJCF8ciJ4
 code.cloudfoundry.org/bytefmt v0.102.0/go.mod h1:y/4SWNxmVsqRIgNnBSOvCN+6rucy3iH1l0xX9Aztvas=
 github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk=
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
-github.com/LuizFmdr/xtractr v0.0.0-20261227170553-22822a6041ab h1:Rfe/pgccs7hBKFG4wF5gK2cavfCihqLaVd985Bn/S/Y=
-github.com/LuizFmdr/xtractr v0.0.0-20261227170553-22822a6041ab/go.mod h1:/rFEALrHPNuCLhYzoddu6B7PWBi1OzUoRr1HzjZ1o+E=
+github.com/LuizFmdr/xtractr v0.10.1-0.20261227182026-5edba175d368 h1:dt7PgABmT0vYClznCDDOhECq4LqfCjlGI3ggpHMmo5w=
+github.com/LuizFmdr/xtractr v0.10.1-0.20261227182026-5edba175d368/go.mod h1:/rFEALrHPNuCLhYzoddu6B7PWBi1OzUoRr1HzjZ1o+E=
 github.com/Masterminds/semver/v3 v3.5.0 h1:kQceYJfbupGfZOKZQg0kou0DgAKhzDg2NZPAwZ/2OOE=
 github.com/Masterminds/semver/v3 v3.5.0/go.mod h1:4V+yj/TJE1HU9XfppCwVMZq3I84lprf4nC11bSS5beM=
 github.com/Unpackerr/iso9660 v0.0.3 h1:WXXFIcmDLhnsKhXjPg2moUmHxhoUmIX7FLxrtqHJ7yQ=

@@ -748,7 +748,7 @@
       "get": {
         "tags": ["system"],
         "summary": "Authenticated websocket for live updates",
-        "description": "Requires a session cookie (or API key). Client sends {op:sub|unsub, topics, file}. Server sends hello, queue, progress, history, log, error, and denied frames. Topics: queue (system:queue:read), history (system:history:read), logs (system:logs:read), errors (any authenticated session).",
+        "description": "Requires a session cookie (or API key). Client sends {op:sub|unsub, topics, file}. Server sends hello, queue, progress, history, log, error, and denied frames. Topics: queue and progress (system:queue:read), history (system:history:read), logs and errors (system:logs:read). Queue frames include stats only with system:stats:read; otherwise stats is null.",
         "responses": {
           "101": {"description": "Switching Protocols"},
           "401": {"$ref": "#/components/responses/Unauthorized"}

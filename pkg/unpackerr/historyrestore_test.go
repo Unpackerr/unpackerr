@@ -901,6 +901,7 @@ func TestDisabledDeleteKeepsInflightExtract(t *testing.T) {
 
 	client := &liveClient{
 		topics: map[string]struct{}{topicQueue: {}},
+		info:   authInfo{Permissions: []string{PermReadSystemQueue, PermReadSystemStats}},
 		send:   make(chan []byte, 4),
 	}
 	unpack.hub.clients[client] = struct{}{}

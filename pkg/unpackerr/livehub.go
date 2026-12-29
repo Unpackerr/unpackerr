@@ -21,7 +21,7 @@ const (
 	topicProgress = "progress" // one QueueItem; UI patches that row instead of replacing the table
 	topicHistory  = "history"  // JSONL upsert/delete/clear
 	topicLogs     = "logs"     // one rotatorr file at a time (client.file)
-	topicErrors   = "errors"   // Errorf lines; no extra permission beyond being logged in
+	topicErrors   = "errors"   // Errorf lines; same permission as GET /api/logs/errors
 
 	liveLogID  = "live"
 	errorLogID = "errors"
@@ -60,9 +60,24 @@ type clientOp struct {
 }
 
 // queueFrame is the dashboard payload. Items nil means "stats only — keep the table".
+// Stats is nil for a client without system:stats:read; see queueFrame.visibleTo.
 type queueFrame struct {
 	Stats *Stats      `json:"stats"`
 	Items []QueueItem `json:"items"`
+}
+
+// visibleTo returns the part of the frame this session/key may read, or nil when
+// nothing is left. Stats need the same permission as GET /api/stats.
+func (f *queueFrame) visibleTo(info authInfo) *queueFrame {
+	if f == nil || info.allows(PermReadSystemStats) {
+		return f
+	}
+
+	if f.Items == nil {
+		return nil
+	}
+
+	return &queueFrame{Items: f.Items}
 }
 
 type historyFrame struct {
@@ -233,6 +248,11 @@ func (h *liveHub) hasTopic(topic string) bool {
 }
 
 func (h *liveHub) broadcast(event hubEvent) {
+	if frame, ok := event.payload.(*queueFrame); ok {
+		h.broadcastQueue(frame)
+		return
+	}
+
 	body, err := json.Marshal(frameFor(event))
 	if err != nil {
 		return
@@ -240,6 +260,36 @@ func (h *liveHub) broadcast(event hubEvent) {
 
 	for client := range h.clients {
 		if client.wants(event.kind, event.file) {
+			client.enqueue(body)
+		}
+	}
+}
+
+// broadcastQueue sends each client the frame its permissions allow. There are at
+// most two variants, so each is marshaled once.
+func (h *liveHub) broadcastQueue(frame *queueFrame) {
+	bodies := make(map[bool][]byte)
+
+	for client := range h.clients {
+		if !client.wants(topicQueue, "") {
+			continue
+		}
+
+		canStats := client.info.allows(PermReadSystemStats)
+
+		body, ok := bodies[canStats]
+		if !ok {
+			if visible := frame.visibleTo(client.info); visible != nil {
+				var err error
+				if body, err = json.Marshal(wsFrame{Type: topicQueue, Payload: visible}); err != nil {
+					return
+				}
+			}
+
+			bodies[canStats] = body
+		}
+
+		if body != nil {
 			client.enqueue(body)
 		}
 	}
@@ -253,8 +303,6 @@ func frameFor(event hubEvent) wsFrame {
 		return wsFrame{Type: "log", File: event.file, Line: line}
 	case topicErrors:
 		return wsFrame{Type: "error", Payload: event.payload}
-	case topicQueue:
-		return wsFrame{Type: "queue", Payload: event.payload}
 	case topicProgress:
 		return wsFrame{Type: "progress", Payload: event.payload}
 	case topicHistory:
@@ -407,18 +455,16 @@ func (c *liveClient) setTopics(add []string, file string, drop []string) {
 	}
 }
 
-// topicPerm is the API key / session permission for a subscribe. Empty means
-// any authenticated client (errors). "unknown" is rejected in handleSub.
+// topicPerm is the API key / session permission for a subscribe. It matches
+// the REST route for the same data. "unknown" is rejected in handleSub.
 func topicPerm(topic string) string {
 	switch topic {
 	case topicQueue, topicProgress:
 		return PermReadSystemQueue
 	case topicHistory:
 		return PermReadSystemHistory
-	case topicLogs:
+	case topicLogs, topicErrors:
 		return PermReadSystemLogs
-	case topicErrors:
-		return ""
 	default:
 		return "unknown"
 	}
@@ -429,7 +475,7 @@ func allowedTopics(info authInfo) []string {
 	out := make([]string, 0, len(topics))
 
 	for _, topic := range topics {
-		if perm := topicPerm(topic); perm == "" || info.allows(perm) {
+		if info.allows(topicPerm(topic)) {
 			out = append(out, topic)
 		}
 	}

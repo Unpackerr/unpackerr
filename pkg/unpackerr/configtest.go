@@ -356,7 +356,7 @@ func (u *Unpackerr) testHookSection(
 		kind = "Cmdhook"
 	}
 
-	u.Printf("[%s] Test (%s = %s): %s: OK (%s)", kind, payload.Path, payload.Event, hook.Name, elapsed)
+	u.Printf("[%s] Test (%s = %s): %s: OK (%s)", kind, payload.Path, payload.Event, hook.LogName(), elapsed)
 	writeJSON(response, http.StatusOK, hookTestResult{Status: "ok", Reply: clipReply(reply), Elapsed: elapsed})
 }
 

@@ -138,3 +138,40 @@ func TestFireInvalidURLHidesSecret(t *testing.T) {
 		t.Fatalf("want an error without the token, got %v", err)
 	}
 }
+
+// net/http quotes a Location header it cannot parse in the cause, not in url.Error.URL.
+func TestMalformedRedirectHidesSecret(t *testing.T) {
+	t.Parallel()
+
+	for _, location := range []string{
+		"/webhooks/" + testURLSecret + "/%zz",
+		testURLSecret + "%zz",
+		`/a"b/` + testURLSecret + "/%zz",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Location", location)
+			writer.WriteHeader(http.StatusTemporaryRedirect)
+		}))
+		t.Cleanup(srv.Close)
+
+		payload := &Payload{Path: "/dl", Event: extract.QUEUED, IDs: map[string]any{"title": "Show"}}
+
+		for _, save := range []func(string){nil, func(string) {}} {
+			log := &captureLogger{}
+			hook := updatingHook(t, srv.URL, ProfileDiscord)
+
+			err := deliverWebhook(log, hook, payload, "", save)
+			if err == nil || !strings.Contains(err.Error(), "Location header") {
+				t.Fatalf("want a Location header error, got %v", err)
+			}
+
+			if out := log.String() + err.Error(); strings.Contains(out, testURLSecret) {
+				t.Fatalf("token leaked for %q:\n%s", location, out)
+			}
+
+			if _, ok := errors.AsType[*url.Error](err); !ok {
+				t.Fatalf("error chain lost: %v", err)
+			}
+		}
+	}
+}

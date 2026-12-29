@@ -3,11 +3,23 @@ package hooks
 import (
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
 // redactedURL replaces a webhook URL that has no host worth showing.
 const redactedURL = "<redacted url>"
+
+var quotedText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// redactedCause hides the quoted values in an error message. Unwrap keeps the original.
+type redactedCause struct{ err error }
+
+func (r *redactedCause) Error() string {
+	return quotedText.ReplaceAllLiteralString(r.err.Error(), redactedURL)
+}
+
+func (r *redactedCause) Unwrap() error { return r.err }
 
 // redactURL keeps only the scheme and host. Discord, Slack, Telegram and others
 // put the token in the path; some services use the query or userinfo.
@@ -25,6 +37,11 @@ func redactURL(raw string) string {
 func redactURLError(err error) error {
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		urlErr.URL = redactURL(urlErr.URL)
+
+		// A malformed redirect puts the raw Location value in the cause.
+		if urlErr.Err != nil && strings.Contains(urlErr.Err.Error(), "Location header") {
+			urlErr.Err = &redactedCause{err: urlErr.Err}
+		}
 	}
 
 	return err

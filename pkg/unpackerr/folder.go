@@ -5,8 +5,10 @@ package unpackerr
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -430,6 +432,7 @@ func (u *Unpackerr) checkFolderStats(now time.Time) {
 			u.lockHistory()
 			u.updateQueueStatus(&newStatus{Name: name, Status: DELETED, Resp: nil}, now, false)
 			u.unlockHistory()
+			u.rememberFolder(name, folder)
 			delete(u.folders.Folders, name)
 		case EXTRACTED == folder.Status && elapsed >= folder.Config.DeleteAfter.Duration:
 			u.deleteAfterReached(name, now, folder)
@@ -480,6 +483,8 @@ func (u *Unpackerr) checkFailedFolder(name string, folder *Folder, now time.Time
 
 //nolint:wsl_v5
 func (u *Unpackerr) deleteAfterReached(name string, now time.Time, folder *Folder) {
+	u.rememberFolder(name, folder) // before the deletes below, they cause poll events.
+
 	var webhook bool
 	// Folder reached delete delay (after extraction), nuke it.
 	if folder.Config.DeleteFiles && !folder.Config.MoveBack {
@@ -503,6 +508,17 @@ func (u *Unpackerr) deleteAfterReached(name string, now time.Time, folder *Folde
 	u.unlockHistory()
 	// Folder reached delete delay (after extraction), nuke it.
 	delete(u.folders.Folders, name)
+}
+
+// rememberFolder records what an extracted move_back folder holds. The extraction
+// and the cleanup both change it, and a poller reports those changes as events.
+func (u *Unpackerr) rememberFolder(name string, folder *Folder) {
+	if !folder.Config.MoveBack {
+		return
+	}
+
+	known := slices.Collect(maps.Keys(folder.PreFiles))
+	u.folders.Finish(name, append(known, folder.Files...))
 }
 
 type newStatus struct {

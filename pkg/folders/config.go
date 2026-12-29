@@ -74,6 +74,8 @@ type Folders struct {
 	FSNotify     *fsnotify.Watcher
 	pollers      []*folderPoller
 	IgnoreSuffix string
+	// finished holds the entries of extracted folders, see Finish.
+	finished map[string]map[string]entryStamp
 }
 
 // Logs interface for folders.

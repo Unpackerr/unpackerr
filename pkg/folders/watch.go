@@ -341,6 +341,7 @@ func (f *Folders) ProcessEvent(event *Event, now time.Time) {
 			f.Remove(dirPath)
 		}
 
+		delete(f.finished, dirPath)
 		f.Debugf("Folder: Ignored File Event (%s) '%s' (unreadable): %v", event.Op, event.File, err)
 
 		return
@@ -359,7 +360,9 @@ func (f *Folders) ProcessEvent(event *Event, now time.Time) {
 	if stat.IsDir() && f.isExtractDest(dirPath) {
 		f.Debugf("Folder: Ignored File Event (%s) '%s' (extract output)", event.Op, event.File)
 
-		if _, ok := f.Folders[dirPath]; ok {
+		// Past WAITING the log is from this item's own extraction (move_back).
+		// Keep tracking it, or delete_after never runs.
+		if folder, ok := f.Folders[dirPath]; ok && folder.Status == extract.WAITING {
 			f.Debugf("Folder: Removing Tracked Item: %v", dirPath)
 			delete(f.Folders, dirPath)
 			f.Remove(dirPath)
@@ -376,6 +379,13 @@ func (f *Folders) saveEvent(event *Event, dirPath string, now time.Time) {
 		f.Folders[dirPath].Updated = now
 		return
 	}
+
+	if f.nothingNew(dirPath) {
+		f.Debugf("Folder: Ignored File Event (%s) '%s' (already extracted)", event.Op, event.File)
+		return
+	}
+
+	delete(f.finished, dirPath)
 
 	if err := f.Add(dirPath); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {

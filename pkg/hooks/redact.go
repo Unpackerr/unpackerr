@@ -12,14 +12,14 @@ const redactedURL = "<redacted url>"
 
 var quotedText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
-// redactedCause hides the quoted values in an error message. Unwrap keeps the original.
-type redactedCause struct{ err error }
+// redactedCauseError hides the quoted values in an error message. Unwrap keeps the original.
+type redactedCauseError struct{ err error }
 
-func (r *redactedCause) Error() string {
+func (r *redactedCauseError) Error() string {
 	return quotedText.ReplaceAllLiteralString(r.err.Error(), redactedURL)
 }
 
-func (r *redactedCause) Unwrap() error { return r.err }
+func (r *redactedCauseError) Unwrap() error { return r.err }
 
 // redactURL keeps only the scheme and host. Discord, Slack, Telegram and others
 // put the token in the path; some services use the query or userinfo.
@@ -40,7 +40,7 @@ func redactURLError(err error) error {
 
 		// A malformed redirect puts the raw Location value in the cause.
 		if urlErr.Err != nil && strings.Contains(urlErr.Err.Error(), "Location header") {
-			urlErr.Err = &redactedCause{err: urlErr.Err}
+			urlErr.Err = &redactedCauseError{err: urlErr.Err}
 		}
 	}
 

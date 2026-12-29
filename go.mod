@@ -3,7 +3,7 @@ module github.com/Unpackerr/unpackerr
 go 1.27.4
 
 require (
-	code.cloudfoundry.org/bytefmt v0.102.0
+	code.cloudfoundry.org/bytefmt v0.103.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/coder/websocket v1.8.17
 	github.com/dromara/carbon/v2 v2.7.2

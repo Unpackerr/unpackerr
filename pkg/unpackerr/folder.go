@@ -5,6 +5,7 @@ package unpackerr
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -269,8 +270,10 @@ func (u *Unpackerr) finishFolderExtractWork(
 	u.updateMetrics(resp, FolderString, configPath)
 
 	status, remnants := u.handleRemnants(resp, preFiles, retries)
+	u.folders.AddExtracted(resp.X.Name, resp.NewFiles) // some files may be in place after an error, too.
+
 	if !remnants && resp.Error == nil {
-		u.folders.Finish(resp.X.Name, resp.NewFiles)
+		u.folders.Done(resp.X.Name)
 	}
 
 	return status, remnants
@@ -512,8 +515,12 @@ func (u *Unpackerr) deleteAfterReached(name string, now time.Time, folder *Folde
 		u.folders.Forget(name)
 		u.queueDelete(&fileDeleteReq{Paths: []string{name}})
 		webhook = true
-	} else if folder.Config.DeleteOrig && len(folder.Archives) > 0 {
-		u.queueDelete(&fileDeleteReq{Paths: folder.Archives.List()})
+	} else if archives := folder.Archives.List(); folder.Config.DeleteOrig && len(archives) > 0 {
+		if slices.Contains(archives, name) {
+			u.folders.Forget(name) // a watched archive file.
+		}
+
+		u.queueDelete(&fileDeleteReq{Paths: archives})
 		webhook = true
 	}
 
@@ -524,27 +531,18 @@ func (u *Unpackerr) deleteAfterReached(name string, now time.Time, folder *Folde
 	delete(u.folders.Folders, name)
 }
 
-// finishRestored records a move_back folder that was extracted before a restart.
-// The record is only kept in memory, so build it from the restored file lists.
+// finishRestored records an item that was extracted before a restart.
+// The record is only kept in memory. With move_back, the restored file lists tell
+// what was there and what was extracted. Without it, use what is there now.
 func (u *Unpackerr) finishRestored(name string, folder *Folder) {
-	if !folder.Config.MoveBack || u.folders.Finished(name) {
-		return
+	switch {
+	case u.folders.Finished(name):
+	case folder.Config.MoveBack:
+		known := slices.Collect(maps.Keys(folder.PreFiles))
+		u.folders.Finish(name, append(known, folder.Files...))
+	default:
+		u.folders.Done(name)
 	}
-
-	known := slices.Clone(folder.Files)
-
-	// PreFiles only lists the top of each folder. What is inside was there too.
-	for path := range folder.PreFiles {
-		_ = filepath.WalkDir(path, func(path string, _ os.DirEntry, err error) error {
-			if err == nil {
-				known = append(known, path)
-			}
-
-			return nil // skip what cannot be read.
-		})
-	}
-
-	u.folders.Finish(name, known)
 }
 
 type newStatus struct {

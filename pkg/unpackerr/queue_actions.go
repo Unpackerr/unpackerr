@@ -177,6 +177,20 @@ func (u *Unpackerr) retryFolderLocked(itemID string, item *Extract, now time.Tim
 // errQueueNotForgettable (HTTP 409); Starr titles get a tombstone until they
 // leave the upstream queue so a poll cannot recreate them.
 func (u *Unpackerr) forgetQueueID(itemID string) error {
+	_, watched := u.folders.Folders[itemID]
+
+	if err := u.forgetQueueItem(itemID); err != nil {
+		return err
+	}
+
+	if watched {
+		u.folders.Done(itemID) // reads the disk, so not while holding History.mu.
+	}
+
+	return nil
+}
+
+func (u *Unpackerr) forgetQueueItem(itemID string) error {
 	u.lockHistory()
 	defer u.unlockHistory()
 
@@ -204,11 +218,8 @@ func (u *Unpackerr) forgetQueueID(itemID string) error {
 		u.forgotten[itemID] = struct{}{}
 	}
 
-	if _, exists := u.folders.Folders[itemID]; exists {
-		// Extraction start removed the watch. Removing it again makes a poller report the item as new.
-		u.folders.Done(itemID)
-		delete(u.folders.Folders, itemID)
-	}
+	// Extraction start removed the watch. Removing it again makes a poller report the item as new.
+	delete(u.folders.Folders, itemID)
 
 	u.markHistoryForgotten(itemID)
 	u.notifyQueueLocked()

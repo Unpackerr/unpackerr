@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"time"
 )
@@ -13,7 +14,7 @@ import (
 // Keys are slash paths relative to the folder. A watched archive file has one, ".".
 type folderRecord struct {
 	entries map[string]entryStamp
-	done    bool // set by Finish or Done. Until then, the record hides no events.
+	done    bool // set by Done. Until then, the record hides no events.
 }
 
 // entryStamp tells a replaced file from the one that was extracted.
@@ -61,9 +62,16 @@ func (f *Folders) Snapshot(dirPath string) {
 	f.setRecord(dirPath, &folderRecord{entries: entries})
 }
 
-// Finish adds the extracted files to the record when an extraction succeeds.
-// Files that are in neither list arrived during the extraction and count as new.
+// Finish records what an extraction produced, and marks the item as done.
 func (f *Folders) Finish(dirPath string, extracted []string) {
+	f.AddExtracted(dirPath, extracted)
+	f.Done(dirPath)
+}
+
+// AddExtracted adds extracted files and folders to the record. A folder includes
+// everything inside it, because xtractr does not list that.
+// Files that are in neither list arrived during the extraction and count as new.
+func (f *Folders) AddExtracted(dirPath string, extracted []string) {
 	if f.pollerFor(dirPath) == nil {
 		return
 	}
@@ -75,15 +83,15 @@ func (f *Folders) Finish(dirPath string, extracted []string) {
 
 	ours := make(map[string]struct{}, len(extracted))
 
-	for _, path := range extracted {
-		if rel, err := filepath.Rel(dirPath, path); err == nil {
+	for _, file := range extracted {
+		if rel, err := filepath.Rel(dirPath, file); err == nil {
 			ours[filepath.ToSlash(rel)] = struct{}{}
 		}
 	}
 
 	err := walkFolder(dirPath, func(name string, stamp entryStamp) bool {
 		// Extracted folders are not always listed. What is inside them still counts.
-		if _, ok := ours[name]; ok || stamp.dir {
+		if stamp.dir || listed(ours, name) {
 			record.entries[name] = stamp
 		}
 
@@ -96,13 +104,31 @@ func (f *Folders) Finish(dirPath string, extracted []string) {
 		return
 	}
 
-	record.done = true
 	f.setRecord(dirPath, record)
 }
 
+// listed is true when names has name, or a folder that name is in.
+func listed(names map[string]struct{}, name string) bool {
+	for {
+		if _, ok := names[name]; ok {
+			return true
+		}
+
+		if name == "." {
+			return false
+		}
+
+		name = path.Dir(name)
+	}
+}
+
 // Done keeps the recorded contents from being picked up again. Use it when an item
-// is dropped without a successful extraction. It does nothing without a Snapshot.
+// is dropped. An item restored after a restart has no record, so it gets one here.
 func (f *Folders) Done(dirPath string) {
+	if f.records[dirPath] == nil {
+		f.Snapshot(dirPath)
+	}
+
 	if record := f.records[dirPath]; record != nil {
 		record.done = true
 	}
@@ -114,7 +140,7 @@ func (f *Folders) Forget(dirPath string) {
 	delete(f.records, dirPath)
 }
 
-// Finished is true when Finish or Done was called for this item.
+// Finished is true when this item is done and its contents are recorded.
 func (f *Folders) Finished(dirPath string) bool {
 	record := f.records[dirPath]
 

@@ -93,7 +93,7 @@ func TestFinishedFolderIgnoresOwnChanges(t *testing.T) {
 
 	writeTestFile(t, movie, "movie")
 	writeTestFile(t, nested, "subs")
-	tracker.Finish(job, []string{movie, nested})
+	tracker.Finish(job, []string{movie, filepath.Dir(nested)}) // xtractr does not list what is in a folder.
 
 	if pollJob(tracker, cfg, job) {
 		t.Fatal("extracted files started a new item")
@@ -273,13 +273,20 @@ func TestDroppedFolderIsNotTrackedAgain(t *testing.T) {
 	t.Parallel()
 
 	tracker, cfg, job := polledJob(t)
-	tracker.Done(job) // nothing recorded yet.
+	tracker.Done(job) // restored after a restart, so there is no snapshot.
 
-	if tracker.Finished(job) {
-		t.Fatal("a folder without a snapshot was marked as finished")
+	if pollJob(tracker, cfg, job) {
+		t.Fatal("dropped folder without a snapshot was tracked again")
 	}
 
 	tracker.Snapshot(job)
+	writeTestFile(t, filepath.Join(job, "partial.mkv"), "movie")
+	tracker.AddExtracted(job, []string{filepath.Join(job, "partial.mkv")})
+
+	if tracker.Finished(job) {
+		t.Fatal("extracted files alone must not finish a folder")
+	}
+
 	tracker.Done(job)
 
 	if pollJob(tracker, cfg, job) {

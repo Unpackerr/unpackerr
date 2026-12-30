@@ -1,20 +1,31 @@
 package folders
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
-// entryStamp identifies one top-level entry of a finished folder.
+var errNotFolder = errors.New("not a folder")
+
+// folderRecord is what a polled folder held when it was extracted.
+// Keys are slash paths relative to the folder.
+type folderRecord struct {
+	entries map[string]entryStamp
+	done    bool // set by Finish. A failed extraction must not hide later events.
+}
+
+// entryStamp tells a replaced file from the one that was extracted.
 type entryStamp struct {
 	dir     bool
 	size    int64
 	modTime time.Time
 }
 
-func newEntryStamp(info os.FileInfo) entryStamp {
+func newEntryStamp(info fs.FileInfo) entryStamp {
 	if info.IsDir() {
 		return entryStamp{dir: true} // our own deletes change a folder's size and time.
 	}
@@ -22,79 +33,150 @@ func newEntryStamp(info os.FileInfo) entryStamp {
 	return entryStamp{size: info.Size(), modTime: info.ModTime()}
 }
 
-// Finish remembers what a polled folder holds when its extraction is done. The
-// poller reports the folder again when files are moved back into it or deleted
-// from it, and those events must not start another extraction.
-// known is every path that was there before extraction, or was extracted.
-// Anything else in the folder is left out, so the next event tracks it.
-func (f *Folders) Finish(dirPath string, known []string) {
-	if f.pollerFor(dirPath) == nil {
-		return
-	}
+func (s entryStamp) same(other entryStamp) bool {
+	return s.dir == other.dir && s.size == other.size && s.modTime.Equal(other.modTime)
+}
 
-	// A watched archive file has no entries, and Windows lists a file as empty.
-	if info, err := os.Stat(dirPath); err != nil || !info.IsDir() {
+// Snapshot records a polled folder right before it is extracted.
+//
+// The poller reports a folder again when files are moved back into it or deleted
+// from it. Snapshot and Finish let ProcessEvent tell those changes, which must not
+// start another extraction, from new content.
+func (f *Folders) Snapshot(dirPath string) {
+	delete(f.records, dirPath)
+
+	if f.pollerFor(dirPath) == nil {
 		return
 	}
 
 	entries := make(map[string]entryStamp)
 
-	for _, path := range known {
-		rel, err := filepath.Rel(dirPath, path)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-
-		name, _, _ := strings.Cut(rel, string(filepath.Separator))
-		if _, ok := entries[name]; ok {
-			continue
-		}
-
-		if info, err := os.Lstat(filepath.Join(dirPath, name)); err == nil {
-			entries[name] = newEntryStamp(info)
-		}
+	err := walkFolder(dirPath, func(name string, stamp entryStamp) bool {
+		entries[name] = stamp
+		return true
+	})
+	if err != nil {
+		f.Debugf("Folder: Cannot record contents of '%s': %v", dirPath, err)
+		return
 	}
 
-	if f.finished == nil {
-		f.finished = make(map[string]map[string]entryStamp)
-	}
-
-	f.finished[dirPath] = entries
+	f.setRecord(dirPath, &folderRecord{entries: entries})
 }
 
-// nothingNew is true when a finished folder only holds entries Finish recorded.
+// Finish adds the extracted files to the record when an extraction succeeds.
+// Files that are in neither list arrived during the extraction and count as new.
+func (f *Folders) Finish(dirPath string, extracted []string) {
+	if f.pollerFor(dirPath) == nil {
+		return
+	}
+
+	record := f.records[dirPath]
+	if record == nil {
+		record = &folderRecord{entries: make(map[string]entryStamp)}
+	}
+
+	ours := make(map[string]struct{}, len(extracted))
+
+	for _, path := range extracted {
+		if rel, err := filepath.Rel(dirPath, path); err == nil {
+			ours[filepath.ToSlash(rel)] = struct{}{}
+		}
+	}
+
+	err := walkFolder(dirPath, func(name string, stamp entryStamp) bool {
+		// Extracted folders are not always listed. What is inside them still counts.
+		if _, ok := ours[name]; ok || stamp.dir {
+			record.entries[name] = stamp
+		}
+
+		return true
+	})
+	if err != nil {
+		f.Debugf("Folder: Cannot record contents of '%s': %v", dirPath, err)
+		delete(f.records, dirPath)
+
+		return
+	}
+
+	record.done = true
+	f.setRecord(dirPath, record)
+}
+
+// Finished is true when Finish recorded this folder.
+func (f *Folders) Finished(dirPath string) bool {
+	record := f.records[dirPath]
+
+	return record != nil && record.done
+}
+
+func (f *Folders) setRecord(dirPath string, record *folderRecord) {
+	if f.records == nil {
+		f.records = make(map[string]*folderRecord)
+	}
+
+	f.records[dirPath] = record
+}
+
+// nothingNew is true when a finished folder holds only recorded entries.
 // Missing entries are fine: delete_files and delete_original remove them.
 func (f *Folders) nothingNew(dirPath string) bool {
-	known, ok := f.finished[dirPath]
-	if !ok {
+	if !f.Finished(dirPath) {
 		return false
 	}
 
-	entries, err := os.ReadDir(dirPath)
+	entries := f.records[dirPath].entries
+	known := true
+
+	err := walkFolder(dirPath, func(name string, stamp entryStamp) bool {
+		have, ok := entries[name]
+		known = ok && have.same(stamp)
+
+		return known
+	})
+
+	return err == nil && known
+}
+
+// walkFolder calls visit for everything inside dirPath until visit returns false.
+// Entries deleted during the walk are skipped. A file has nothing inside it.
+func walkFolder(dirPath string, visit func(name string, stamp entryStamp) bool) error {
+	info, err := os.Stat(dirPath)
 	if err != nil {
-		return false
+		return fmt.Errorf("os.Stat: %w", err)
 	}
 
-	for _, entry := range entries {
-		stamp, ok := known[entry.Name()]
-		if !ok {
-			return false
+	if !info.IsDir() {
+		return fmt.Errorf("%w: %s", errNotFolder, dirPath)
+	}
+
+	// DirFS follows dirPath when it is a symlink. filepath.WalkDir does not.
+	err = fs.WalkDir(os.DirFS(dirPath), ".", func(name string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+
+		if err != nil || name == "." {
+			return err
 		}
 
 		info, err := entry.Info()
-		if os.IsNotExist(err) {
-			continue // deleted since ReadDir.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
 
 		if err != nil {
-			return false
+			return fmt.Errorf("reading %s: %w", name, err)
 		}
 
-		if got := newEntryStamp(info); got.dir != stamp.dir || got.size != stamp.size ||
-			!got.modTime.Equal(stamp.modTime) {
-			return false
+		if !visit(name, newEntryStamp(info)) {
+			return fs.SkipAll
 		}
+
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("walking folder: %w", err)
 	}
 
-	return true
+	return nil
 }

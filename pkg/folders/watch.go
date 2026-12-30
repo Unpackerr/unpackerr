@@ -341,7 +341,7 @@ func (f *Folders) ProcessEvent(event *Event, now time.Time) {
 			f.Remove(dirPath)
 		}
 
-		delete(f.finished, dirPath)
+		delete(f.records, dirPath)
 		f.Debugf("Folder: Ignored File Event (%s) '%s' (unreadable): %v", event.Op, event.File, err)
 
 		return
@@ -385,7 +385,7 @@ func (f *Folders) saveEvent(event *Event, dirPath string, now time.Time) {
 		return
 	}
 
-	delete(f.finished, dirPath)
+	delete(f.records, dirPath)
 
 	if err := f.Add(dirPath); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {

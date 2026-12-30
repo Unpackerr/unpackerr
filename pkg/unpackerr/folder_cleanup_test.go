@@ -11,72 +11,93 @@ import (
 	"golift.io/xtractr"
 )
 
+const (
+	polledArchive = "movie.zip"
+	polledMovie   = "movie.mkv"
+	polledDelay   = 200 * time.Millisecond
+)
+
+type polledCleanupTest struct {
+	cfg     FolderConfig
+	after   time.Duration
+	replace bool // swap the archive while delete_after is pending.
+	starts  int
+	want    []string
+}
+
 // Moving files back and deleting them both change the folder, and the poller
-// reports each change. Cleanup must still run, and nothing may extract twice.
+// reports each change. Cleanup must still run, and only new content may extract.
 func TestPolledMoveBackCleansUpOnce(t *testing.T) {
 	t.Parallel()
 
-	const (
-		archive = "movie.zip"
-		movie   = "movie.mkv"
-		logFile = suffix + ".job.txt"
-		soon    = 200 * time.Millisecond
-	)
-
-	for name, test := range map[string]struct {
-		cfg  FolderConfig
-		want []string
-	}{
+	for name, test := range map[string]polledCleanupTest{
 		"delete both": {
-			cfg: FolderConfig{DeleteFiles: true, DeleteOrig: true, DeleteAfter: &cnfg.Duration{Duration: soon}},
+			cfg: FolderConfig{DeleteFiles: true, DeleteOrig: true}, after: polledDelay, starts: 1,
 		},
 		"delete files": {
-			cfg:  FolderConfig{DeleteFiles: true, DeleteAfter: &cnfg.Duration{Duration: soon}},
-			want: []string{archive},
+			cfg: FolderConfig{DeleteFiles: true}, after: polledDelay, starts: 1,
+			want: []string{polledArchive},
 		},
 		"delete files without log": {
-			cfg:  FolderConfig{DeleteFiles: true, DisableLog: true, DeleteAfter: &cnfg.Duration{Duration: soon}},
-			want: []string{archive},
+			cfg: FolderConfig{DeleteFiles: true, DisableLog: true}, after: polledDelay, starts: 1,
+			want: []string{polledArchive},
+		},
+		"archive replaced before cleanup": {
+			cfg: FolderConfig{DeleteFiles: true, DisableLog: true}, after: polledDelay, starts: 2, replace: true,
+			want: []string{polledArchive},
 		},
 		"delete original": {
-			cfg:  FolderConfig{DeleteOrig: true, DeleteAfter: &cnfg.Duration{Duration: soon}},
-			want: []string{logFile, movie},
+			cfg: FolderConfig{DeleteOrig: true}, after: polledDelay, starts: 1,
+			want: []string{suffix + ".job.txt", polledMovie},
 		},
 		"delete nothing without log": {
-			cfg:  FolderConfig{DisableLog: true, DeleteAfter: &cnfg.Duration{}},
-			want: []string{movie, archive},
+			cfg: FolderConfig{DisableLog: true}, starts: 1,
+			want: []string{polledMovie, polledArchive},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-
-			cfg := test.cfg
-			cfg.MoveBack = true
-			cfg.Path = t.TempDir()
-			cfg.Interval.Duration = 20 * time.Millisecond
-
-			unpack := newPolledUnpackerr(t, &cfg)
-			job := dropPolledJob(t, cfg.Path, archive, movie)
-
-			if starts := runPolledJob(t, unpack, job); starts != 1 {
-				t.Errorf("extracted %d times, want 1", starts)
-			}
-
-			got := listFiles(job)
-			slices.Sort(got)
-
-			if !slices.Equal(got, test.want) {
-				t.Errorf("files left %v, want %v", got, test.want)
-			}
+			test.run(t)
 		})
 	}
 }
 
+func (test polledCleanupTest) run(t *testing.T) {
+	t.Helper()
+
+	cfg := test.cfg
+	cfg.MoveBack = true
+	cfg.DeleteAfter = &cnfg.Duration{Duration: test.after}
+
+	unpack := newPolledUnpackerr(t, &cfg)
+	job := dropPolledJob(t, cfg.Path)
+
+	var extracted func()
+	if test.replace {
+		extracted = func() { writeMovieZip(t, filepath.Join(job, polledArchive), "director's cut") }
+	}
+
+	if starts := runPolledJob(t, unpack, job, extracted); starts != test.starts {
+		t.Errorf("extracted %d times, want %d", starts, test.starts)
+	}
+
+	got := listFiles(job)
+	slices.Sort(got)
+
+	if !slices.Equal(got, test.want) {
+		t.Errorf("files left %v, want %v", got, test.want)
+	}
+}
+
+// newPolledUnpackerr polls a new watch path, which it sets on cfg.
 func newPolledUnpackerr(t *testing.T, cfg *FolderConfig) *Unpackerr {
 	t.Helper()
 
+	cfg.Path = t.TempDir()
+	cfg.Interval.Duration = 20 * time.Millisecond
+
 	unpack := New()
-	unpack.StartDelay.Duration = 200 * time.Millisecond
+	unpack.StartDelay.Duration = polledDelay
 	unpack.Folder.Buffer = 100
 	unpack.Xtractr = xtractr.NewQueue(&xtractr.Config{
 		Parallel: 1,
@@ -105,22 +126,15 @@ func newPolledUnpackerr(t *testing.T, cfg *FolderConfig) *Unpackerr {
 }
 
 // dropPolledJob moves a finished download into the watch path in one step.
-func dropPolledJob(t *testing.T, watch, archive, movie string) string {
+func dropPolledJob(t *testing.T, watch string) string {
 	t.Helper()
-
-	data, err := buildZip(map[string][]byte{movie: []byte("movie")})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	staged := filepath.Join(t.TempDir(), "job")
 	if err := os.Mkdir(staged, 0o750); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(staged, archive), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeMovieZip(t, filepath.Join(staged, polledArchive), "movie")
 
 	job := filepath.Join(watch, "job")
 	if err := os.Rename(staged, job); err != nil {
@@ -130,9 +144,24 @@ func dropPolledJob(t *testing.T, watch, archive, movie string) string {
 	return job
 }
 
+// writeMovieZip writes an archive that also holds an empty folder.
+func writeMovieZip(t *testing.T, path, data string) {
+	t.Helper()
+
+	zipped, err := buildZip(map[string][]byte{polledMovie: []byte(data), "empty/": nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(path, zipped, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // runPolledJob is the main loop for one watched folder. It returns how many
 // extractions started, after giving a repeat enough time to show up.
-func runPolledJob(t *testing.T, unpack *Unpackerr, job string) int {
+// extracted runs once, after the first extraction finishes.
+func runPolledJob(t *testing.T, unpack *Unpackerr, job string, extracted func()) int {
 	t.Helper()
 
 	var (
@@ -160,6 +189,12 @@ func runPolledJob(t *testing.T, unpack *Unpackerr, job string) int {
 			}
 
 			unpack.folderXtractrCallback(resp)
+
+			if resp.Done && extracted != nil {
+				extracted()
+
+				extracted = nil
+			}
 		case event := <-unpack.folders.Events:
 			unpack.processEvent(event, time.Now())
 		case prog := <-unpack.progChan:
@@ -171,5 +206,40 @@ func runPolledJob(t *testing.T, unpack *Unpackerr, job string) int {
 		case <-timeout.C:
 			t.Fatal("timed out waiting for the folder cleanup")
 		}
+	}
+}
+
+// The record is lost in a restart, so cleanup rebuilds it from the restored lists.
+func TestRestoredFolderFinishedAtCleanup(t *testing.T) {
+	t.Parallel()
+
+	cfg := &FolderConfig{MoveBack: true, DeleteFiles: true, DeleteAfter: &cnfg.Duration{Duration: time.Second}}
+	unpack := newPolledUnpackerr(t, cfg)
+	job := dropPolledJob(t, cfg.Path)
+	movie := filepath.Join(job, polledMovie)
+
+	if err := os.WriteFile(movie, []byte("movie"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	item := &Extract{
+		App: FolderString, Path: job, Status: EXTRACTED, Updated: now.Add(-time.Minute),
+		PreFiles: preFilesFromKeys([]string{filepath.Join(job, polledArchive)}),
+		Resp:     &xtractr.Response{NewFiles: []string{movie}},
+	}
+	unpack.Map[job] = item
+	unpack.seedFolderTracker()
+	unpack.checkFolderStats(now)
+	unpack.deleteRequest(<-unpack.delChan)
+
+	unpack.processEvent(&eventData{Config: cfg, Name: "job", File: job, Op: "w WRITE"}, now)
+
+	if _, tracked := unpack.folders.Folders[job]; tracked {
+		t.Fatal("cleanup of a restored folder started another extraction")
+	}
+
+	if got := listFiles(job); !slices.Equal(got, []string{polledArchive}) {
+		t.Fatalf("files left %v", got)
 	}
 }

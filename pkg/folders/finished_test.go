@@ -83,13 +83,17 @@ func TestFinishedFolderIgnoresOwnChanges(t *testing.T) {
 	movie := filepath.Join(job, "movie.mkv")
 	nested := filepath.Join(job, "Subs", "en.srt")
 
-	if err := os.Mkdir(filepath.Dir(nested), 0o750); err != nil {
-		t.Fatal(err)
+	tracker.Snapshot(job)
+
+	for _, dir := range []string{filepath.Dir(nested), filepath.Join(job, "empty")} {
+		if err := os.Mkdir(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	writeTestFile(t, movie, "movie")
 	writeTestFile(t, nested, "subs")
-	tracker.Finish(job, []string{archive, movie, nested, cfg.Path, job})
+	tracker.Finish(job, []string{movie, nested})
 
 	if pollJob(tracker, cfg, job) {
 		t.Fatal("extracted files started a new item")
@@ -109,38 +113,87 @@ func TestFinishedFolderIgnoresOwnChanges(t *testing.T) {
 func TestFinishedFolderTracksNewContent(t *testing.T) {
 	t.Parallel()
 
-	for name, change := range map[string]func(t *testing.T, job string){
-		"new file": func(t *testing.T, job string) {
+	write := func(name, data string) func(*testing.T, string) {
+		return func(t *testing.T, job string) {
 			t.Helper()
-			writeTestFile(t, filepath.Join(job, "second.zip"), "archive")
-		},
-		"new folder": func(t *testing.T, job string) {
+			writeTestFile(t, filepath.Join(job, name), data)
+		}
+	}
+
+	for name, test := range map[string]struct {
+		change func(t *testing.T, job string)
+		during bool // change the folder before the extraction finishes.
+	}{
+		"new file":                  {change: write("second.zip", "archive")},
+		"new file in known folder":  {change: write("Subs/second.zip", "archive")},
+		"replaced archive":          {change: write("movie.zip", "another archive")},
+		"new file during extract":   {change: write("second.zip", "archive"), during: true},
+		"archive replaced meantime": {change: write("movie.zip", "another archive"), during: true},
+		"new folder": {change: func(t *testing.T, job string) {
 			t.Helper()
 
 			if err := os.Mkdir(filepath.Join(job, "second"), 0o750); err != nil {
 				t.Fatal(err)
 			}
-		},
-		"replaced archive": func(t *testing.T, job string) {
-			t.Helper()
-			writeTestFile(t, filepath.Join(job, "movie.zip"), "another archive")
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			tracker, cfg, job := polledJob(t)
-			tracker.Finish(job, []string{filepath.Join(job, "movie.zip")})
-			change(t, job)
+			if err := os.Mkdir(filepath.Join(job, "Subs"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+
+			tracker.Snapshot(job)
+
+			if test.during {
+				test.change(t, job)
+			}
+
+			tracker.Finish(job, nil)
+
+			if !test.during {
+				test.change(t, job)
+			}
 
 			if !pollJob(tracker, cfg, job) {
 				t.Fatal("new content was ignored")
 			}
 
-			if len(tracker.finished) != 0 {
-				t.Fatal("finished entries kept for a tracked folder")
+			if len(tracker.records) != 0 {
+				t.Fatal("record kept for a tracked folder")
 			}
 		})
+	}
+}
+
+// The log marks a folder as done. Anything added next to it, like artwork, must
+// not extract the archives again.
+func TestExtractLogStillHidesNewContent(t *testing.T) {
+	t.Parallel()
+
+	tracker, cfg, job := polledJob(t)
+	logFile := filepath.Join(job, testSuffix+".job.txt")
+
+	tracker.Snapshot(job)
+	writeTestFile(t, logFile, "log")
+	tracker.Finish(job, []string{logFile})
+	writeTestFile(t, filepath.Join(job, "poster.jpg"), "image")
+
+	if pollJob(tracker, cfg, job) {
+		t.Fatal("folder with an extract log was tracked again")
+	}
+}
+
+func TestUnfinishedFolderIsTracked(t *testing.T) {
+	t.Parallel()
+
+	tracker, cfg, job := polledJob(t)
+	tracker.Snapshot(job)
+
+	if tracker.Finished(job) || !pollJob(tracker, cfg, job) {
+		t.Fatal("a folder whose extraction did not finish was ignored")
 	}
 }
 
@@ -148,25 +201,55 @@ func TestFinishedFolderForgottenWhenRemoved(t *testing.T) {
 	t.Parallel()
 
 	tracker, cfg, job := polledJob(t)
-	tracker.Finish(job, []string{filepath.Join(job, "movie.zip")})
+	tracker.Snapshot(job)
+	tracker.Finish(job, nil)
 
 	if err := os.RemoveAll(job); err != nil {
 		t.Fatal(err)
 	}
 
-	if pollJob(tracker, cfg, job) || len(tracker.finished) != 0 {
+	if pollJob(tracker, cfg, job) || len(tracker.records) != 0 {
 		t.Fatal("removed folder still remembered")
 	}
 }
 
-func TestFinishSkipsArchiveFiles(t *testing.T) {
+func TestRecordFollowsLinkedFolder(t *testing.T) {
+	t.Parallel()
+
+	tracker, cfg, job := polledJob(t)
+	target := filepath.Join(t.TempDir(), "job")
+
+	if err := os.Rename(job, target); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(target, job); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	tracker.Snapshot(job)
+	tracker.Finish(job, nil)
+
+	if pollJob(tracker, cfg, job) {
+		t.Fatal("unchanged folder was tracked")
+	}
+
+	writeTestFile(t, filepath.Join(target, "second.zip"), "archive")
+
+	if !pollJob(tracker, cfg, job) {
+		t.Fatal("new content in a linked folder was ignored")
+	}
+}
+
+func TestArchiveFileHasNoRecord(t *testing.T) {
 	t.Parallel()
 
 	tracker, _, job := polledJob(t)
 	archive := filepath.Join(job, "movie.zip")
-	tracker.Finish(archive, []string{archive})
+	tracker.Snapshot(archive)
+	tracker.Finish(archive, nil)
 
-	if len(tracker.finished) != 0 {
-		t.Fatal("a watched archive file must not be remembered as a folder")
+	if len(tracker.records) != 0 {
+		t.Fatal("a watched archive file must not be recorded as a folder")
 	}
 }

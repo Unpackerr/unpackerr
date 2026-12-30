@@ -5,7 +5,6 @@ package unpackerr
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -532,8 +531,20 @@ func (u *Unpackerr) finishRestored(name string, folder *Folder) {
 		return
 	}
 
-	known := slices.Collect(maps.Keys(folder.PreFiles))
-	u.folders.Finish(name, append(known, folder.Files...))
+	known := slices.Clone(folder.Files)
+
+	// PreFiles only lists the top of each folder. What is inside was there too.
+	for path := range folder.PreFiles {
+		_ = filepath.WalkDir(path, func(path string, _ os.DirEntry, err error) error {
+			if err == nil {
+				known = append(known, path)
+			}
+
+			return nil // skip what cannot be read.
+		})
+	}
+
+	u.folders.Finish(name, known)
 }
 
 type newStatus struct {

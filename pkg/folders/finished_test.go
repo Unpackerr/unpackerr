@@ -93,7 +93,7 @@ func TestFinishedFolderIgnoresOwnChanges(t *testing.T) {
 
 	writeTestFile(t, movie, "movie")
 	writeTestFile(t, nested, "subs")
-	tracker.Finish(job, []string{movie, nested})
+	tracker.Finish(job, []string{movie, filepath.Dir(nested)}) // xtractr does not list what is in a folder.
 
 	if pollJob(tracker, cfg, job) {
 		t.Fatal("extracted files started a new item")
@@ -241,15 +241,71 @@ func TestRecordFollowsLinkedFolder(t *testing.T) {
 	}
 }
 
-func TestArchiveFileHasNoRecord(t *testing.T) {
+func TestRecordCoversArchiveFile(t *testing.T) {
 	t.Parallel()
 
-	tracker, _, job := polledJob(t)
-	archive := filepath.Join(job, "movie.zip")
-	tracker.Snapshot(archive)
-	tracker.Finish(archive, nil)
+	tracker, cfg, job := polledJob(t)
+	archive := job + ".zip"
+	poll := func() bool {
+		tracker.ProcessEvent(&Event{Config: cfg, Name: "job.zip", File: archive, Op: "w CREATE"}, time.Now())
 
-	if len(tracker.records) != 0 {
-		t.Fatal("a watched archive file must not be recorded as a folder")
+		_, tracked := tracker.Folders[archive]
+
+		return tracked
+	}
+
+	writeTestFile(t, archive, "archive")
+	tracker.Snapshot(archive)
+	tracker.Finish(archive, []string{filepath.Join(cfg.Path, "movie.mkv")})
+
+	if poll() {
+		t.Fatal("extracted archive was tracked again")
+	}
+
+	writeTestFile(t, archive, "another archive")
+
+	if !poll() {
+		t.Fatal("replaced archive was ignored")
+	}
+}
+
+func TestDroppedFolderIsNotTrackedAgain(t *testing.T) {
+	t.Parallel()
+
+	tracker, cfg, job := polledJob(t)
+	tracker.Done(job) // restored after a restart, so there is no snapshot.
+
+	if pollJob(tracker, cfg, job) {
+		t.Fatal("dropped folder without a snapshot was tracked again")
+	}
+
+	tracker.Snapshot(job)
+	writeTestFile(t, filepath.Join(job, "partial.mkv"), "movie")
+	tracker.AddExtracted(job, []string{filepath.Join(job, "partial.mkv")})
+
+	if tracker.Finished(job) {
+		t.Fatal("extracted files alone must not finish a folder")
+	}
+
+	tracker.Done(job)
+
+	if pollJob(tracker, cfg, job) {
+		t.Fatal("dropped folder was tracked again")
+	}
+
+	tracker.Deleted(job) // the delete failed.
+
+	if pollJob(tracker, cfg, job) {
+		t.Fatal("folder that could not be deleted was tracked again")
+	}
+
+	if err := os.RemoveAll(job); err != nil {
+		t.Fatal(err)
+	}
+
+	tracker.Deleted(job)
+
+	if tracker.Finished(job) {
+		t.Fatal("deleted folder is still recorded")
 	}
 }

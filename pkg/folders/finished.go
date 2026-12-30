@@ -9,13 +9,11 @@ import (
 	"time"
 )
 
-var errNotFolder = errors.New("not a folder")
-
-// folderRecord is what a polled folder held when it was extracted.
-// Keys are slash paths relative to the folder.
+// folderRecord is what a polled item held when it was extracted.
+// Keys are slash paths relative to the folder. A watched archive file has one, ".".
 type folderRecord struct {
 	entries map[string]entryStamp
-	done    bool // set by Finish. A failed extraction must not hide later events.
+	done    bool // set by Finish or Done. Until then, the record hides no events.
 }
 
 // entryStamp tells a replaced file from the one that was extracted.
@@ -37,11 +35,11 @@ func (s entryStamp) same(other entryStamp) bool {
 	return s.dir == other.dir && s.size == other.size && s.modTime.Equal(other.modTime)
 }
 
-// Snapshot records a polled folder right before it is extracted.
+// Snapshot records a polled item right before it is extracted.
 //
-// The poller reports a folder again when files are moved back into it or deleted
-// from it. Snapshot and Finish let ProcessEvent tell those changes, which must not
-// start another extraction, from new content.
+// The poller reports an item again after Remove, and when files are moved back into
+// it or deleted from it. The record lets ProcessEvent tell those events, which must
+// not start another extraction, from new content.
 func (f *Folders) Snapshot(dirPath string) {
 	delete(f.records, dirPath)
 
@@ -102,7 +100,21 @@ func (f *Folders) Finish(dirPath string, extracted []string) {
 	f.setRecord(dirPath, record)
 }
 
-// Finished is true when Finish recorded this folder.
+// Done keeps the recorded contents from being picked up again. Use it when an item
+// is dropped without a successful extraction. It does nothing without a Snapshot.
+func (f *Folders) Done(dirPath string) {
+	if record := f.records[dirPath]; record != nil {
+		record.done = true
+	}
+}
+
+// Forget drops the record of an item that is about to be deleted. The poller may
+// never report the delete, and the same item can show up again later.
+func (f *Folders) Forget(dirPath string) {
+	delete(f.records, dirPath)
+}
+
+// Finished is true when Finish or Done was called for this item.
 func (f *Folders) Finished(dirPath string) bool {
 	record := f.records[dirPath]
 
@@ -117,7 +129,7 @@ func (f *Folders) setRecord(dirPath string, record *folderRecord) {
 	f.records[dirPath] = record
 }
 
-// nothingNew is true when a finished folder holds only recorded entries.
+// nothingNew is true when a finished item holds only recorded entries.
 // Missing entries are fine: delete_files and delete_original remove them.
 func (f *Folders) nothingNew(dirPath string) bool {
 	if !f.Finished(dirPath) {
@@ -138,7 +150,7 @@ func (f *Folders) nothingNew(dirPath string) bool {
 }
 
 // walkFolder calls visit for everything inside dirPath until visit returns false.
-// Entries deleted during the walk are skipped. A file has nothing inside it.
+// Entries deleted during the walk are skipped. A file is visited as ".".
 func walkFolder(dirPath string, visit func(name string, stamp entryStamp) bool) error {
 	info, err := os.Stat(dirPath)
 	if err != nil {
@@ -146,7 +158,8 @@ func walkFolder(dirPath string, visit func(name string, stamp entryStamp) bool) 
 	}
 
 	if !info.IsDir() {
-		return fmt.Errorf("%w: %s", errNotFolder, dirPath)
+		visit(".", newEntryStamp(info))
+		return nil
 	}
 
 	// DirFS follows dirPath when it is a symlink. filepath.WalkDir does not.

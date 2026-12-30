@@ -241,15 +241,54 @@ func TestRecordFollowsLinkedFolder(t *testing.T) {
 	}
 }
 
-func TestArchiveFileHasNoRecord(t *testing.T) {
+func TestRecordCoversArchiveFile(t *testing.T) {
 	t.Parallel()
 
-	tracker, _, job := polledJob(t)
-	archive := filepath.Join(job, "movie.zip")
-	tracker.Snapshot(archive)
-	tracker.Finish(archive, nil)
+	tracker, cfg, job := polledJob(t)
+	archive := job + ".zip"
+	poll := func() bool {
+		tracker.ProcessEvent(&Event{Config: cfg, Name: "job.zip", File: archive, Op: "w CREATE"}, time.Now())
 
-	if len(tracker.records) != 0 {
-		t.Fatal("a watched archive file must not be recorded as a folder")
+		_, tracked := tracker.Folders[archive]
+
+		return tracked
+	}
+
+	writeTestFile(t, archive, "archive")
+	tracker.Snapshot(archive)
+	tracker.Finish(archive, []string{filepath.Join(cfg.Path, "movie.mkv")})
+
+	if poll() {
+		t.Fatal("extracted archive was tracked again")
+	}
+
+	writeTestFile(t, archive, "another archive")
+
+	if !poll() {
+		t.Fatal("replaced archive was ignored")
+	}
+}
+
+func TestDroppedFolderIsNotTrackedAgain(t *testing.T) {
+	t.Parallel()
+
+	tracker, cfg, job := polledJob(t)
+	tracker.Done(job) // nothing recorded yet.
+
+	if tracker.Finished(job) {
+		t.Fatal("a folder without a snapshot was marked as finished")
+	}
+
+	tracker.Snapshot(job)
+	tracker.Done(job)
+
+	if pollJob(tracker, cfg, job) {
+		t.Fatal("dropped folder was tracked again")
+	}
+
+	tracker.Forget(job)
+
+	if !pollJob(tracker, cfg, job) {
+		t.Fatal("forgotten folder was ignored")
 	}
 }

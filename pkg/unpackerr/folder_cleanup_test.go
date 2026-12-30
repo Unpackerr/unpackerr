@@ -74,10 +74,14 @@ func (test polledCleanupTest) run(t *testing.T) {
 
 	var extracted func()
 	if test.replace {
-		extracted = func() { writeMovieZip(t, filepath.Join(job, polledArchive), "director's cut") }
+		extracted = func() {
+			if err := os.WriteFile(filepath.Join(job, polledArchive), movieZip(t, "director's cut"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
 	}
 
-	if starts := runPolledJob(t, unpack, job, extracted); starts != test.starts {
+	if starts, _ := runPolledJob(t, unpack, job, extracted); starts != test.starts {
 		t.Errorf("extracted %d times, want %d", starts, test.starts)
 	}
 
@@ -89,15 +93,52 @@ func (test polledCleanupTest) run(t *testing.T) {
 	}
 }
 
+// The poller reports an item as new after its watch is removed. An item that is
+// done before that poll must not be picked up again.
+func TestPolledItemIsPickedUpOnce(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		cfg   FolderConfig
+		after time.Duration
+		drop  func(t *testing.T, watch string) string
+	}{
+		"folder":                 {drop: dropPolledJob},
+		"folder with cleanup":    {drop: dropPolledJob, cfg: FolderConfig{DeleteFiles: true}, after: polledDelay / 4},
+		"archive file":           {drop: dropPolledArchive},
+		"broken archive":         {drop: dropBrokenJob},
+		"no archives":            {drop: dropEmptyJob},
+		"no archives skip_empty": {drop: dropEmptyJob, cfg: FolderConfig{SkipEmpty: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := test.cfg
+			cfg.DeleteAfter = &cnfg.Duration{Duration: test.after}
+			cfg.Interval.Duration = 5 * polledDelay
+
+			unpack := newPolledUnpackerr(t, &cfg)
+
+			if _, pickups := runPolledJob(t, unpack, test.drop(t, cfg.Path), nil); pickups != 1 {
+				t.Errorf("picked up %d times, want 1", pickups)
+			}
+		})
+	}
+}
+
 // newPolledUnpackerr polls a new watch path, which it sets on cfg.
 func newPolledUnpackerr(t *testing.T, cfg *FolderConfig) *Unpackerr {
 	t.Helper()
 
 	cfg.Path = t.TempDir()
-	cfg.Interval.Duration = 20 * time.Millisecond
+
+	if cfg.Interval.Duration == 0 {
+		cfg.Interval.Duration = 20 * time.Millisecond
+	}
 
 	unpack := New()
 	unpack.StartDelay.Duration = polledDelay
+	unpack.RetryDelay.Duration = polledDelay / 4
 	unpack.Folder.Buffer = 100
 	unpack.Xtractr = xtractr.NewQueue(&xtractr.Config{
 		Parallel: 1,
@@ -125,8 +166,37 @@ func newPolledUnpackerr(t *testing.T, cfg *FolderConfig) *Unpackerr {
 	return unpack
 }
 
-// dropPolledJob moves a finished download into the watch path in one step.
 func dropPolledJob(t *testing.T, watch string) string {
+	t.Helper()
+
+	return dropJob(t, watch, polledArchive, movieZip(t, "movie"))
+}
+
+func dropBrokenJob(t *testing.T, watch string) string {
+	t.Helper()
+
+	return dropJob(t, watch, polledArchive, []byte("not a zip file"))
+}
+
+func dropEmptyJob(t *testing.T, watch string) string {
+	t.Helper()
+
+	return dropJob(t, watch, "readme.txt", []byte("no archives"))
+}
+
+func dropPolledArchive(t *testing.T, watch string) string {
+	t.Helper()
+
+	archive := filepath.Join(watch, polledArchive)
+	if err := os.WriteFile(archive, movieZip(t, "movie"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	return archive
+}
+
+// dropJob moves a finished download with one file into the watch path in one step.
+func dropJob(t *testing.T, watch, name string, data []byte) string {
 	t.Helper()
 
 	staged := filepath.Join(t.TempDir(), "job")
@@ -134,7 +204,9 @@ func dropPolledJob(t *testing.T, watch string) string {
 		t.Fatal(err)
 	}
 
-	writeMovieZip(t, filepath.Join(staged, polledArchive), "movie")
+	if err := os.WriteFile(filepath.Join(staged, name), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	job := filepath.Join(watch, "job")
 	if err := os.Rename(staged, job); err != nil {
@@ -144,8 +216,8 @@ func dropPolledJob(t *testing.T, watch string) string {
 	return job
 }
 
-// writeMovieZip writes an archive that also holds an empty folder.
-func writeMovieZip(t *testing.T, path, data string) {
+// movieZip returns an archive that also holds an empty folder.
+func movieZip(t *testing.T, data string) []byte {
 	t.Helper()
 
 	zipped, err := buildZip(map[string][]byte{polledMovie: []byte(data), "empty/": nil})
@@ -153,21 +225,23 @@ func writeMovieZip(t *testing.T, path, data string) {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(path, zipped, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	return zipped
 }
 
-// runPolledJob is the main loop for one watched folder. It returns how many
-// extractions started, after giving a repeat enough time to show up.
+// runPolledJob is the main loop for one watched item. It returns how many
+// extractions started, retries included, and how often the item was picked up,
+// after giving a repeat enough time to show up.
 // extracted runs once, after the first extraction finishes.
-func runPolledJob(t *testing.T, unpack *Unpackerr, job string, extracted func()) int {
+func runPolledJob(t *testing.T, unpack *Unpackerr, job string, extracted func()) (int, int) {
 	t.Helper()
 
 	var (
-		starts  int
-		settled <-chan time.Time
+		starts, pickups int
+		tracked         bool
+		settled         <-chan time.Time
 	)
+
+	settle := unpack.folders.Config[0].Interval.Duration + 5*polledDelay
 
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
@@ -179,10 +253,6 @@ func runPolledJob(t *testing.T, unpack *Unpackerr, job string, extracted func())
 		select {
 		case now := <-tick.C:
 			unpack.checkFolderStats(now)
-
-			if item := unpack.Map[job]; settled == nil && item != nil && item.Status == DELETED {
-				settled = time.After(5 * unpack.StartDelay.Duration)
-			}
 		case resp := <-unpack.folders.Updates:
 			if !resp.Done {
 				starts++
@@ -202,9 +272,23 @@ func runPolledJob(t *testing.T, unpack *Unpackerr, job string, extracted func())
 		case req := <-unpack.delChan:
 			unpack.deleteRequest(req)
 		case <-settled:
-			return starts
+			return starts, pickups
 		case <-timeout.C:
 			t.Fatal("timed out waiting for the folder cleanup")
+		}
+
+		_, now := unpack.folders.Folders[job]
+
+		switch {
+		case now && !tracked:
+			pickups++
+			settled = nil
+		case !now && tracked:
+			settled = time.After(settle)
+		}
+
+		if tracked = now; pickups > 3 { // a loop never settles.
+			return starts, pickups
 		}
 	}
 }
@@ -241,5 +325,54 @@ func TestRestoredFolderFinishedAtCleanup(t *testing.T) {
 
 	if got := listFiles(job); !slices.Equal(got, []string{polledArchive}) {
 		t.Fatalf("files left %v", got)
+	}
+}
+
+// Forgetting a failed item leaves it on disk, so the poller still sees it.
+func TestForgottenPolledItemStaysForgotten(t *testing.T) {
+	t.Parallel()
+
+	cfg := &FolderConfig{DeleteAfter: &cnfg.Duration{}}
+	unpack := newPolledUnpackerr(t, cfg)
+	job := dropBrokenJob(t, cfg.Path)
+
+	unpack.folders.Snapshot(job)
+	unpack.folders.Folders[job] = &Folder{Config: cfg, Status: EXTRACTFAILED}
+	unpack.Map[job] = &Extract{App: FolderString, Path: job, Status: EXTRACTFAILED}
+
+	if err := unpack.forgetQueueID(job); err != nil {
+		t.Fatal(err)
+	}
+
+	unpack.processEvent(&eventData{Config: cfg, Name: "job", File: job, Op: "w CREATE"}, time.Now())
+
+	if _, tracked := unpack.folders.Folders[job]; tracked {
+		t.Fatal("a forgotten item was picked up again")
+	}
+}
+
+// The poller may miss that delete_original removed the item. A second copy with the
+// same files and times must still extract.
+func TestDeletedOriginalCanBeDroppedAgain(t *testing.T) {
+	t.Parallel()
+
+	cfg := &FolderConfig{DeleteOrig: true, DeleteAfter: &cnfg.Duration{Duration: time.Second}}
+	unpack := newPolledUnpackerr(t, cfg)
+	job := dropPolledJob(t, cfg.Path)
+	now := time.Now()
+
+	unpack.folders.Snapshot(job)
+	unpack.folders.Finish(job, nil)
+	unpack.folders.Folders[job] = &Folder{Config: cfg, Status: EXTRACTED, Updated: now.Add(-time.Minute)}
+	unpack.checkFolderStats(now)
+
+	if unpack.folders.Finished(job) {
+		t.Fatal("the record outlived the deleted item")
+	}
+
+	unpack.deleteRequest(<-unpack.delChan)
+
+	if _, err := os.Stat(job); !os.IsNotExist(err) {
+		t.Fatalf("original was not deleted: %v", err)
 	}
 }

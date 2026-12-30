@@ -205,7 +205,8 @@ func (u *Unpackerr) forgetQueueID(itemID string) error {
 	}
 
 	if _, exists := u.folders.Folders[itemID]; exists {
-		u.folders.Remove(itemID)
+		// Extraction start removed the watch. Removing it again makes a poller report the item as new.
+		u.folders.Done(itemID)
 		delete(u.folders.Folders, itemID)
 	}
 

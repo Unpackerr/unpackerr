@@ -38,7 +38,7 @@ func (w *Config) post(body io.Reader, extra map[string]string) ([]byte, error) {
 func (w *Config) send(ctx context.Context, body io.Reader, extra map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, body)
 	if err != nil {
-		return nil, fmt.Errorf("creating request: %w", err)
+		return nil, fmt.Errorf("creating request: %w", redactURLError(err))
 	}
 
 	w.setRequestHeaders(req)
@@ -46,7 +46,7 @@ func (w *Config) send(ctx context.Context, body io.Reader, extra map[string]stri
 
 	res, err := w.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("POSTing payload: %w", err)
+		return nil, fmt.Errorf("POSTing payload: %w", redactURLError(err))
 	}
 	defer res.Body.Close()
 

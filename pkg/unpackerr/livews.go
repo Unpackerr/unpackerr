@@ -116,7 +116,7 @@ func (u *Unpackerr) handleSub(client *liveClient, msg clientOp) {
 
 	for _, topic := range msg.Topics {
 		perm := topicPerm(topic)
-		if perm == "unknown" || (perm != "" && !client.info.allows(perm)) {
+		if perm == "unknown" || !client.info.allows(perm) {
 			denied = append(denied, topic)
 			continue
 		}
@@ -145,11 +145,10 @@ func (u *Unpackerr) handleSub(client *liveClient, msg clientOp) {
 func (u *Unpackerr) sendSnapshot(client *liveClient, topic, file string) {
 	switch topic {
 	case topicQueue:
-		stats := u.stats()
-		enqueueFrame(client, wsFrame{Type: "queue", Payload: &queueFrame{
-			Stats: stats,
-			Items: u.queueSnapshot(),
-		}})
+		frame := &queueFrame{Stats: u.stats(), Items: u.queueSnapshot()}
+		if visible := frame.visibleTo(client.info); visible != nil {
+			enqueueFrame(client, wsFrame{Type: "queue", Payload: visible})
+		}
 	case topicHistory:
 		enqueueFrame(client, wsFrame{Type: "history", Payload: historyFrame{
 			Op:   "snapshot",

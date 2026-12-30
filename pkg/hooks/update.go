@@ -49,7 +49,7 @@ func deliverWebhook(log Logger, hook *Config, payload *Payload, msgID string, sa
 
 	if err != nil {
 		log.Debugf("Webhook Payload: %s", bodyStr)
-		log.Errorf("Webhook (%s = %s): %s: %v", payload.Path, payload.Event, hook.Name, err)
+		log.Errorf("Webhook (%s = %s): %s: %v", payload.Path, payload.Event, hook.LogName(), err)
 		log.Debugf("Webhook Response: %s", string(reply))
 
 		return err
@@ -57,7 +57,7 @@ func deliverWebhook(log Logger, hook *Config, payload *Payload, msgID string, sa
 
 	if !hook.Silent {
 		log.Debugf("Webhook Payload: %s", bodyStr)
-		log.Printf("[Webhook] Posted Payload (%s = %s): %s: OK", payload.Path, payload.Event, hook.Name)
+		log.Printf("[Webhook] Posted Payload (%s = %s): %s: OK", payload.Path, payload.Event, hook.LogName())
 	}
 
 	return nil
@@ -150,14 +150,14 @@ func (w *Config) doSend(method, rawURL string, body []byte) ([]byte, error) {
 func (w *Config) sendTo(ctx context.Context, method, rawURL string, body io.Reader) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
-		return nil, fmt.Errorf("creating request: %w", err)
+		return nil, fmt.Errorf("creating request: %w", redactURLError(err))
 	}
 
 	w.setRequestHeaders(req)
 
 	res, err := w.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("sending payload: %w", err)
+		return nil, fmt.Errorf("sending payload: %w", redactURLError(err))
 	}
 	defer res.Body.Close()
 

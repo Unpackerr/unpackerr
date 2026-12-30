@@ -29,6 +29,7 @@ func TestLiveHubCoalescesQueue(t *testing.T) {
 	hub := newLiveHub()
 	client := &liveClient{
 		topics: map[string]struct{}{topicQueue: {}},
+		info:   authInfo{Permissions: []string{PermReadSystemQueue, PermReadSystemStats}},
 		send:   make(chan []byte, 8),
 	}
 	hub.clients[client] = struct{}{}
@@ -71,6 +72,7 @@ func TestLiveHubFlushStatsOnChange(t *testing.T) {
 	hub.statsFn = func() *Stats { return &Stats{HookFail: fail} }
 	client := &liveClient{
 		topics: map[string]struct{}{topicQueue: {}},
+		info:   authInfo{Permissions: []string{PermReadSystemQueue, PermReadSystemStats}},
 		send:   make(chan []byte, 8),
 	}
 	hub.clients[client] = struct{}{}
@@ -112,6 +114,94 @@ func TestLiveHubFlushStatsNeedsQueueSub(t *testing.T) {
 
 	if len(client.send) != 0 {
 		t.Fatal("stats flush requires a queue subscription")
+	}
+}
+
+func TestQueueFramesHideStatsWithoutPermission(t *testing.T) {
+	t.Parallel()
+
+	hub := newLiveHub()
+	hub.statsFn = func() *Stats { return &Stats{HookFail: 2} }
+
+	newClient := func(perms ...string) *liveClient {
+		client := &liveClient{
+			topics: map[string]struct{}{topicQueue: {}},
+			send:   make(chan []byte, 8),
+			info:   authInfo{Permissions: perms},
+		}
+		hub.clients[client] = struct{}{}
+
+		return client
+	}
+
+	limited := newClient(PermReadSystemQueue)
+	full := newClient(PermReadSystemQueue, PermReadSystemStats)
+	admin := newClient(PermAll)
+
+	hub.notify(topicQueue, &queueFrame{Stats: &Stats{HookFail: 1}, Items: []QueueItem{{ID: "a"}}})
+	hub.flushQueue()
+
+	if got := decodeQueue(t, <-limited.send); got.Stats != nil || len(got.Items) != 1 {
+		t.Fatalf("limited frame %+v", got)
+	}
+
+	for _, client := range []*liveClient{full, admin} {
+		if got := decodeQueue(t, <-client.send); got.Stats == nil || len(got.Items) != 1 {
+			t.Fatalf("full frame %+v", got)
+		}
+	}
+
+	hub.flushStats()
+
+	if len(limited.send) != 0 {
+		t.Fatal("stats-only frame sent without system:stats:read")
+	}
+
+	if len(full.send) != 1 || len(admin.send) != 1 {
+		t.Fatal("stats-only frame missing")
+	}
+}
+
+func TestSubscribeMatchesRESTPermissions(t *testing.T) {
+	t.Parallel()
+
+	unpack := New()
+	subscribe := func(topic string, perms ...string) (*liveClient, wsFrame, []byte) {
+		client := &liveClient{send: make(chan []byte, 8), info: authInfo{Permissions: perms}}
+		unpack.handleSub(client, clientOp{Op: "sub", Topics: []string{topic}})
+
+		if len(client.send) == 0 {
+			return client, wsFrame{}, nil
+		}
+
+		var frame wsFrame
+
+		raw := <-client.send
+		if err := json.Unmarshal(raw, &frame); err != nil {
+			t.Fatal(err)
+		}
+
+		return client, frame, raw
+	}
+
+	client, frame, _ := subscribe(topicErrors, PermReadSystemInfo)
+	if frame.Type != "denied" || client.wants(topicErrors, "") {
+		t.Fatalf("errors without system:logs:read: %+v", frame)
+	}
+
+	client, frame, _ = subscribe(topicErrors, PermReadSystemLogs)
+	if frame.Type == "denied" || !client.wants(topicErrors, "") {
+		t.Fatalf("errors with system:logs:read: %+v", frame)
+	}
+
+	_, _, raw := subscribe(topicQueue, PermReadSystemQueue)
+	if got := decodeQueue(t, raw); got.Stats != nil || got.Items == nil {
+		t.Fatalf("queue snapshot without system:stats:read: %+v", got)
+	}
+
+	_, _, raw = subscribe(topicQueue, PermReadSystemQueue, PermReadSystemStats)
+	if got := decodeQueue(t, raw); got.Stats == nil {
+		t.Fatal("queue snapshot with system:stats:read has no stats")
 	}
 }
 

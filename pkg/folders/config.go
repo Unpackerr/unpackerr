@@ -74,6 +74,8 @@ type Folders struct {
 	FSNotify     *fsnotify.Watcher
 	pollers      []*folderPoller
 	IgnoreSuffix string
+	// records holds the contents of extracted folders, see Snapshot.
+	records map[string]*folderRecord
 }
 
 // Logs interface for folders.

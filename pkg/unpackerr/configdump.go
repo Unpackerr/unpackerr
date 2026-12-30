@@ -240,7 +240,7 @@ func (u *Unpackerr) logWebhook(printf configLine) {
 		}
 
 		printf("%s: %s, timeout: %v, ignore ssl: %v, silent: %v%s, events: %q",
-			prefix, hook.Name, hook.Timeout, hook.IgnoreSSL, hook.Silent, vars, hooks.LogEvents(hook.Events))
+			prefix, hook.LogName(), hook.Timeout, hook.IgnoreSSL, hook.Silent, vars, hooks.LogEvents(hook.Events))
 	}
 }
 

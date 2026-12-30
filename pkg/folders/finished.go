@@ -1,0 +1,182 @@
+package folders
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+var errNotFolder = errors.New("not a folder")
+
+// folderRecord is what a polled folder held when it was extracted.
+// Keys are slash paths relative to the folder.
+type folderRecord struct {
+	entries map[string]entryStamp
+	done    bool // set by Finish. A failed extraction must not hide later events.
+}
+
+// entryStamp tells a replaced file from the one that was extracted.
+type entryStamp struct {
+	dir     bool
+	size    int64
+	modTime time.Time
+}
+
+func newEntryStamp(info fs.FileInfo) entryStamp {
+	if info.IsDir() {
+		return entryStamp{dir: true} // our own deletes change a folder's size and time.
+	}
+
+	return entryStamp{size: info.Size(), modTime: info.ModTime()}
+}
+
+func (s entryStamp) same(other entryStamp) bool {
+	return s.dir == other.dir && s.size == other.size && s.modTime.Equal(other.modTime)
+}
+
+// Snapshot records a polled folder right before it is extracted.
+//
+// The poller reports a folder again when files are moved back into it or deleted
+// from it. Snapshot and Finish let ProcessEvent tell those changes, which must not
+// start another extraction, from new content.
+func (f *Folders) Snapshot(dirPath string) {
+	delete(f.records, dirPath)
+
+	if f.pollerFor(dirPath) == nil {
+		return
+	}
+
+	entries := make(map[string]entryStamp)
+
+	err := walkFolder(dirPath, func(name string, stamp entryStamp) bool {
+		entries[name] = stamp
+		return true
+	})
+	if err != nil {
+		f.Debugf("Folder: Cannot record contents of '%s': %v", dirPath, err)
+		return
+	}
+
+	f.setRecord(dirPath, &folderRecord{entries: entries})
+}
+
+// Finish adds the extracted files to the record when an extraction succeeds.
+// Files that are in neither list arrived during the extraction and count as new.
+func (f *Folders) Finish(dirPath string, extracted []string) {
+	if f.pollerFor(dirPath) == nil {
+		return
+	}
+
+	record := f.records[dirPath]
+	if record == nil {
+		record = &folderRecord{entries: make(map[string]entryStamp)}
+	}
+
+	ours := make(map[string]struct{}, len(extracted))
+
+	for _, path := range extracted {
+		if rel, err := filepath.Rel(dirPath, path); err == nil {
+			ours[filepath.ToSlash(rel)] = struct{}{}
+		}
+	}
+
+	err := walkFolder(dirPath, func(name string, stamp entryStamp) bool {
+		// Extracted folders are not always listed. What is inside them still counts.
+		if _, ok := ours[name]; ok || stamp.dir {
+			record.entries[name] = stamp
+		}
+
+		return true
+	})
+	if err != nil {
+		f.Debugf("Folder: Cannot record contents of '%s': %v", dirPath, err)
+		delete(f.records, dirPath)
+
+		return
+	}
+
+	record.done = true
+	f.setRecord(dirPath, record)
+}
+
+// Finished is true when Finish recorded this folder.
+func (f *Folders) Finished(dirPath string) bool {
+	record := f.records[dirPath]
+
+	return record != nil && record.done
+}
+
+func (f *Folders) setRecord(dirPath string, record *folderRecord) {
+	if f.records == nil {
+		f.records = make(map[string]*folderRecord)
+	}
+
+	f.records[dirPath] = record
+}
+
+// nothingNew is true when a finished folder holds only recorded entries.
+// Missing entries are fine: delete_files and delete_original remove them.
+func (f *Folders) nothingNew(dirPath string) bool {
+	if !f.Finished(dirPath) {
+		return false
+	}
+
+	entries := f.records[dirPath].entries
+	known := true
+
+	err := walkFolder(dirPath, func(name string, stamp entryStamp) bool {
+		have, ok := entries[name]
+		known = ok && have.same(stamp)
+
+		return known
+	})
+
+	return err == nil && known
+}
+
+// walkFolder calls visit for everything inside dirPath until visit returns false.
+// Entries deleted during the walk are skipped. A file has nothing inside it.
+func walkFolder(dirPath string, visit func(name string, stamp entryStamp) bool) error {
+	info, err := os.Stat(dirPath)
+	if err != nil {
+		return fmt.Errorf("os.Stat: %w", err)
+	}
+
+	if !info.IsDir() {
+		return fmt.Errorf("%w: %s", errNotFolder, dirPath)
+	}
+
+	// DirFS follows dirPath when it is a symlink. filepath.WalkDir does not.
+	err = fs.WalkDir(os.DirFS(dirPath), ".", func(name string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+
+		if err != nil || name == "." {
+			return err
+		}
+
+		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", name, err)
+		}
+
+		if !visit(name, newEntryStamp(info)) {
+			return fs.SkipAll
+		}
+
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("walking folder: %w", err)
+	}
+
+	return nil
+}

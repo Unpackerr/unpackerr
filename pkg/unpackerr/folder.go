@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,6 +102,8 @@ func (u *Unpackerr) extractTrackedItem(name string, folder *Folder, now time.Tim
 		} else {
 			folder.PreFiles = snap
 		}
+
+		u.folders.Snapshot(name)
 	}
 
 	// create a queue counter in the main history; add to u.Map and send webhook for a new folder.
@@ -228,11 +231,11 @@ func (u *Unpackerr) folderXtractrCallback(resp *xtractr.Response) {
 
 	preFiles := folder.PreFiles
 	retries := folder.Retries
-	configPath := folder.Config.Path
+	cfg := folder.Config
 
 	u.unlockHistory()
 
-	remnantStatus, remnants := u.finishFolderExtractWork(resp, preFiles, retries, configPath)
+	remnantStatus, remnants := u.finishFolderExtractWork(resp, preFiles, retries, cfg)
 
 	u.lockHistory()
 	defer u.unlockHistory()
@@ -253,7 +256,7 @@ func (u *Unpackerr) finishFolderExtractWork(
 	resp *xtractr.Response,
 	preFiles map[string]os.FileInfo,
 	retries uint,
-	configPath string,
+	cfg *FolderConfig,
 ) (ExtractStatus, bool) {
 	if resp.Error != nil {
 		u.Errorf("[Folder] %s: %s: %v", EXTRACTFAILED.Desc(), resp.X.Name, resp.Error)
@@ -264,9 +267,14 @@ func (u *Unpackerr) finishFolderExtractWork(
 			resp.Extras.Count(), len(resp.NewFiles), bytefmt.ByteSize(resp.Size))
 	}
 
-	u.updateMetrics(resp, FolderString, configPath)
+	u.updateMetrics(resp, FolderString, cfg.Path)
 
-	return u.handleRemnants(resp, preFiles, retries)
+	status, remnants := u.handleRemnants(resp, preFiles, retries)
+	if cfg.MoveBack && !remnants && resp.Error == nil {
+		u.folders.Finish(resp.X.Name, resp.NewFiles)
+	}
+
+	return status, remnants
 }
 
 // commitFolderExtract applies remnant/error/success status under History.mu.
@@ -430,6 +438,7 @@ func (u *Unpackerr) checkFolderStats(now time.Time) {
 			u.lockHistory()
 			u.updateQueueStatus(&newStatus{Name: name, Status: DELETED, Resp: nil}, now, false)
 			u.unlockHistory()
+			u.finishRestored(name, folder)
 			delete(u.folders.Folders, name)
 		case EXTRACTED == folder.Status && elapsed >= folder.Config.DeleteAfter.Duration:
 			u.deleteAfterReached(name, now, folder)
@@ -480,6 +489,8 @@ func (u *Unpackerr) checkFailedFolder(name string, folder *Folder, now time.Time
 
 //nolint:wsl_v5
 func (u *Unpackerr) deleteAfterReached(name string, now time.Time, folder *Folder) {
+	u.finishRestored(name, folder) // before the deletes below, they cause poll events.
+
 	var webhook bool
 	// Folder reached delete delay (after extraction), nuke it.
 	if folder.Config.DeleteFiles && !folder.Config.MoveBack {
@@ -503,6 +514,29 @@ func (u *Unpackerr) deleteAfterReached(name string, now time.Time, folder *Folde
 	u.unlockHistory()
 	// Folder reached delete delay (after extraction), nuke it.
 	delete(u.folders.Folders, name)
+}
+
+// finishRestored records a move_back folder that was extracted before a restart.
+// The record is only kept in memory, so build it from the restored file lists.
+func (u *Unpackerr) finishRestored(name string, folder *Folder) {
+	if !folder.Config.MoveBack || u.folders.Finished(name) {
+		return
+	}
+
+	known := slices.Clone(folder.Files)
+
+	// PreFiles only lists the top of each folder. What is inside was there too.
+	for path := range folder.PreFiles {
+		_ = filepath.WalkDir(path, func(path string, _ os.DirEntry, err error) error {
+			if err == nil {
+				known = append(known, path)
+			}
+
+			return nil // skip what cannot be read.
+		})
+	}
+
+	u.folders.Finish(name, known)
 }
 
 type newStatus struct {

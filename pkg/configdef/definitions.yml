@@ -430,6 +430,18 @@ sections:
         desc: |
           Extracted directories are created with this mode. The process umask
           still applies.
+      - name: skip_extensions
+        envvar: SKIP_EXTENSIONS
+        default: []
+        kind: list
+        short: Skip files and links with these extensions.
+        desc: |
+          Skip matching files and links while extracting the rest of each archive.
+          Applies to Starr downloads and watched folders, including nested extractions.
+          Use final extensions such as ["exe", "lnk", "ps1"]. Matching ignores case
+          and accepts a leading dot. An empty list skips nothing. Only names are checked.
+          delete_original keeps fully skipped archives. Deleting a partly extracted
+          archive permanently removes the skipped files with it.
       - name: passwords
         envvar: PASSWORD_
         default: []

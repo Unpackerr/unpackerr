@@ -140,6 +140,8 @@ func keepUnpacked(item *Extract, next *xtractr.Response, finished bool) *xtractr
 	merged.NewFiles = appendUnique(prev.NewFiles, added)
 	merged.Archives = mergeArchiveLists(prev.Archives, next.Archives)
 	merged.Extras = mergeArchiveLists(prev.Extras, next.Extras)
+	merged.Retained = appendUnique(prev.Retained, next.Retained)
+	merged.Skipped = slices.Concat(prev.Skipped, next.Skipped)
 
 	return &merged
 }

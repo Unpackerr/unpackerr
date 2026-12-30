@@ -107,6 +107,14 @@ file_mode = "0644"
 ## still applies.
 dir_mode = "0755"
 
+## Skip matching files and links while extracting the rest of each archive.
+## Applies to Starr downloads and watched folders, including nested extractions.
+## Use final extensions such as ["exe", "lnk", "ps1"]. Matching ignores case
+## and accepts a leading dot. An empty list skips nothing. Only names are checked.
+## delete_original keeps fully skipped archives. Deleting a partly extracted
+## archive permanently removes the skipped files with it.
+skip_extensions = []
+
 ## List of passwords to use for encrypted archives. Must be a list of strings.
 ## Use this special format as a password to read more passwords from a file:
 ## passwords = [ "filepath:/path/to/passwords.txt" ]
@@ -597,4 +605,4 @@ passwords = []
 ## You can adjust how long to wait for the command to run.
 # timeout = "10s"
 
-## => Content Auto Generated, 26 DEC 2026 21:03 UTC
+## => Content Auto Generated, 27 DEC 2026 23:33 UTC

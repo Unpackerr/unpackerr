@@ -106,6 +106,7 @@ func (u *Unpackerr) logGeneral(printf configLine) {
 	printf(" => Start Delay: %s", u.StartDelay.String())
 	printf(" => Retry Delay: %v, max: %d", u.RetryDelay, u.maxRetries())
 	printf(" => Remnant Action: %s", u.RemnantAction)
+	printf(" => Skip Extensions: %v", u.SkipExtensions)
 	printf(" => GUI / StdErr: %v / %v", ui.HasGUI(), u.ErrorStdErr)
 	printf(" => Debug / Quiet: %v / %v", u.Config.Debug, u.Quiet)
 	printf(" => Activity / Queues: %v / %s", u.Activity, u.LogQueues.String())

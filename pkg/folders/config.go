@@ -103,6 +103,8 @@ type Folder struct {
 	Retries uint
 	// Archives are the input archives xtractr found. Used with delete_original.
 	Archives xtractr.ArchiveList
+	// Retained are source paths the extension filter protected from delete_original.
+	Retained []string
 	// PreFiles is the snapshot of each archive dest before extraction
 	// (MoveBack only). Dest folders come from FindCompressedFiles so nested
 	// archive dirs are included. Kept across retries so failed cleanups are

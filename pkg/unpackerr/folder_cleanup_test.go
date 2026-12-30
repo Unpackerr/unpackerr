@@ -217,15 +217,22 @@ func TestRestoredFolderFinishedAtCleanup(t *testing.T) {
 	unpack := newPolledUnpackerr(t, cfg)
 	job := dropPolledJob(t, cfg.Path)
 	movie := filepath.Join(job, polledMovie)
+	subs := filepath.Join(job, "Subs")
 
-	if err := os.WriteFile(movie, []byte("movie"), 0o600); err != nil {
+	if err := os.Mkdir(subs, 0o750); err != nil {
 		t.Fatal(err)
+	}
+
+	for _, path := range []string{movie, filepath.Join(subs, "en.srt")} {
+		if err := os.WriteFile(path, []byte("movie"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	now := time.Now()
 	item := &Extract{
 		App: FolderString, Path: job, Status: EXTRACTED, Updated: now.Add(-time.Minute),
-		PreFiles: preFilesFromKeys([]string{filepath.Join(job, polledArchive)}),
+		PreFiles: preFilesFromKeys([]string{filepath.Join(job, polledArchive), subs}),
 		Resp:     &xtractr.Response{NewFiles: []string{movie}},
 	}
 	unpack.Map[job] = item
@@ -239,7 +246,7 @@ func TestRestoredFolderFinishedAtCleanup(t *testing.T) {
 		t.Fatal("cleanup of a restored folder started another extraction")
 	}
 
-	if got := listFiles(job); !slices.Equal(got, []string{polledArchive}) {
+	if got := listFiles(job); !slices.Equal(got, []string{filepath.Join("Subs", "en.srt"), polledArchive}) {
 		t.Fatalf("files left %v", got)
 	}
 }

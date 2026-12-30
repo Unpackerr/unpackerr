@@ -512,15 +512,10 @@ func (u *Unpackerr) deleteAfterReached(name string, now time.Time, folder *Folde
 	}
 
 	if folder.Config.DeleteOrig && !folder.Config.MoveBack {
-		u.folders.Forget(name)
-		u.queueDelete(&fileDeleteReq{Paths: []string{name}})
+		u.queueDelete(&fileDeleteReq{Paths: []string{name}, Watched: name})
 		webhook = true
-	} else if archives := folder.Archives.List(); folder.Config.DeleteOrig && len(archives) > 0 {
-		if slices.Contains(archives, name) {
-			u.folders.Forget(name) // a watched archive file.
-		}
-
-		u.queueDelete(&fileDeleteReq{Paths: archives})
+	} else if folder.Config.DeleteOrig && len(folder.Archives) > 0 {
+		u.queueDelete(&fileDeleteReq{Paths: folder.Archives.List(), Watched: name})
 		webhook = true
 	}
 

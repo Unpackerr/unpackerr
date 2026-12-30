@@ -273,6 +273,8 @@ func runPolledJob(t *testing.T, unpack *Unpackerr, job string, extracted func())
 			unpack.handleProgress(prog)
 		case req := <-unpack.delChan:
 			unpack.deleteRequest(req)
+		case task := <-unpack.taskChan:
+			task.result <- task.fn()
 		case <-settled:
 			return pickups
 		case <-timeout.C:
@@ -391,16 +393,71 @@ func TestDeletedOriginalCanBeDroppedAgain(t *testing.T) {
 			}
 			unpack.checkFolderStats(now)
 
-			if unpack.folders.Finished(job) {
-				t.Fatal("the record outlived the deleted item")
+			event := &eventData{Config: cfg, Name: filepath.Base(job), File: job, Op: "w CREATE"}
+			unpack.processEvent(event, now)
+
+			if _, tracked := unpack.folders.Folders[job]; tracked {
+				t.Fatal("picked up again before it was deleted")
 			}
 
 			unpack.deleteRequest(<-unpack.delChan)
 
+			task := <-unpack.taskChan
+			task.result <- task.fn()
+
 			if _, err := os.Stat(job); !os.IsNotExist(err) {
 				t.Fatalf("original was not deleted: %v", err)
 			}
+
+			if unpack.folders.Finished(job) {
+				t.Fatal("the record outlived the deleted item")
+			}
 		})
+	}
+}
+
+// A copy with the same time can replace a deleted item before the next poll. The
+// poller must not take it for the old one.
+func TestCopyDroppedBeforeNextPoll(t *testing.T) {
+	t.Parallel()
+
+	cfg := &FolderConfig{}
+	cfg.Interval.Duration = 2 * polledDelay
+	unpack := newPolledUnpackerr(t, cfg)
+	archive := dropPolledArchive(t, cfg.Path)
+
+	info, err := os.Stat(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	<-unpack.folders.Events     // the poller found it,
+	time.Sleep(polledDelay / 4) // and has stored it.
+	unpack.folders.Snapshot(archive)
+	unpack.folders.Done(archive)
+
+	if err := os.Remove(archive); err != nil {
+		t.Fatal(err)
+	}
+
+	unpack.folders.Deleted(archive)
+	dropPolledArchive(t, cfg.Path)
+
+	if err := os.Chtimes(archive, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	for timeout := time.After(10 * polledDelay); ; {
+		select {
+		case event := <-unpack.folders.Events:
+			unpack.processEvent(event, time.Now())
+
+			if _, tracked := unpack.folders.Folders[archive]; tracked {
+				return
+			}
+		case <-timeout:
+			t.Fatal("the new copy was not picked up")
+		}
 	}
 }
 

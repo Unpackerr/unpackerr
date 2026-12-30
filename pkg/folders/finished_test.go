@@ -293,9 +293,19 @@ func TestDroppedFolderIsNotTrackedAgain(t *testing.T) {
 		t.Fatal("dropped folder was tracked again")
 	}
 
-	tracker.Forget(job)
+	tracker.Deleted(job) // the delete failed.
 
-	if !pollJob(tracker, cfg, job) {
-		t.Fatal("forgotten folder was ignored")
+	if pollJob(tracker, cfg, job) {
+		t.Fatal("folder that could not be deleted was tracked again")
+	}
+
+	if err := os.RemoveAll(job); err != nil {
+		t.Fatal(err)
+	}
+
+	tracker.Deleted(job)
+
+	if tracker.Finished(job) {
+		t.Fatal("deleted folder is still recorded")
 	}
 }

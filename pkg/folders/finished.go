@@ -134,9 +134,15 @@ func (f *Folders) Done(dirPath string) {
 	}
 }
 
-// Forget drops the record of an item that is about to be deleted. The poller may
-// never report the delete, and the same item can show up again later.
-func (f *Folders) Forget(dirPath string) {
+// Deleted drops the record of an item after it was deleted. The poller may never
+// report the delete, and the same item can show up again later.
+// An item that could not be deleted keeps its record, or it would extract again.
+func (f *Folders) Deleted(dirPath string) {
+	if _, err := os.Stat(dirPath); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+
+	f.Remove(dirPath) // or the poller compares a new copy to the deleted one.
 	delete(f.records, dirPath)
 }
 

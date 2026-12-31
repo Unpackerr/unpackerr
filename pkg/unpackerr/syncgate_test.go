@@ -1,13 +1,12 @@
 package unpackerr
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"hash/crc32"
+	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"golift.io/starr"
 	"golift.io/starr/sonarr"
 	"golift.io/xtractr"
+	"golift.io/xtractr/fixtures"
 )
 
 func writeSized(t *testing.T, path string, size int) {
@@ -539,34 +539,15 @@ func TestExtractCompletedDownloadSyncthingOffQueuesIncompleteSet(t *testing.T) {
 	}
 }
 
-// xtractrDir is the module cache copy of golift.io/xtractr, which ships the
-// multivol RAR fixtures CheckVolumes was written against.
-func xtractrDir(t *testing.T) string {
-	t.Helper()
-
-	out, err := exec.CommandContext(context.Background(),
-		"go", "list", "-m", "-f", "{{.Dir}}", "golift.io/xtractr").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	dir := strings.TrimSpace(string(out))
-	if dir == "" {
-		t.Fatal("golift.io/xtractr module dir is empty")
-	}
-
-	return dir
-}
-
 func copyXtractrFixture(t *testing.T, dir, name string) uint64 {
 	t.Helper()
 
-	data, err := os.ReadFile(filepath.Join(xtractrDir(t), "test_data", name))
+	data, err := fs.ReadFile(fixtures.FS, name)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	err = os.WriteFile(filepath.Join(dir, name), data, defaultFileMode) //nolint:gosec // name is a fixture from this test.
+	err = os.WriteFile(filepath.Join(dir, name), data, defaultFileMode)
 	if err != nil {
 		t.Fatal(err)
 	}

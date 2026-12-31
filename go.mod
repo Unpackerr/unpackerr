@@ -24,7 +24,7 @@ require (
 	golift.io/rotatorr v0.1.0
 	golift.io/starr v1.5.1
 	golift.io/version v0.0.2
-	golift.io/xtractr v0.12.0
+	golift.io/xtractr v0.12.1-0.20261231045111-121b99d2e52d
 	gopkg.in/yaml.v3 v3.0.1
 )
 
